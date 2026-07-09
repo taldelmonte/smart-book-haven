@@ -18,3 +18,23 @@ class CreateBookResponse(BaseModel):
     aggregate_id: UUID
     event_type: str
     message: str
+
+
+class BookReadModel(BaseModel):
+    id: UUID
+    title: str
+    author: str
+    genre: str
+    isbn: str
+    total_copies: int
+    available: int
+
+
+class BookSearchFilters(BaseModel):
+    title: str | None = None
+    author: str | None = None
+    genre: str | None = None
+
+
+class BookListResponse(BaseModel):
+    books: list[BookReadModel]

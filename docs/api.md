@@ -1,6 +1,6 @@
 # Smart Book Haven — API Reference
 
-This document comprehensively describes all HTTP endpoints exposed by the FastAPI application gateway defined in `backend/main.py`. The API follows the **CQRS** pattern: read operations use GET routes under `/api/`, and write operations use POST routes that append domain events to the event store.
+This document describes the HTTP endpoints exposed by the FastAPI application gateway in `backend/main.py`. The API follows **CQRS**: write operations use POST routes under `/api/commands/`, and read operations use GET routes under `/api/queries/`.
 
 **Base URL:** `http://localhost:8000` (default Uvicorn development server)
 
@@ -8,13 +8,15 @@ This document comprehensively describes all HTTP endpoints exposed by the FastAP
 
 **OpenAPI Title:** Smart Book Haven API
 
+For backend package layout and event store internals, see `docs/backend.md`.
+
 ---
 
 ## 1. General Information
 
 ### 1.1 CORS Configuration
 
-The gateway enables Cross-Origin Resource Sharing to allow the PySide6 desktop client to communicate with the backend:
+The gateway enables Cross-Origin Resource Sharing for the PySide6 desktop client:
 
 | Setting | Value |
 | :--- | :--- |
@@ -29,7 +31,11 @@ All endpoints accept and return **JSON** (`application/json`) unless otherwise n
 
 ### 1.3 Authentication
 
-No authentication middleware is currently enforced on these endpoints. Future milestones will require session tokens for protected command routes (see `FEATURES.md` §2).
+No authentication middleware is currently enforced. Future milestones will require session tokens for protected command routes (see `FEATURES.md` §2).
+
+### 1.4 Database Configuration
+
+Command and query routes require a configured Somee.com SQL Server connection via `backend/.env`. See `backend/.env.example` and `docs/backend.md` §4.
 
 ---
 
@@ -38,8 +44,8 @@ No authentication middleware is currently enforced on these endpoints. Future mi
 | Method | Path | CQRS Role | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/` | Health check | Returns API gateway status |
-| `GET` | `/api/books` | Query (read) | Retrieves the book catalog (placeholder) |
-| `POST` | `/api/books` | Command (write) | Creates a new book, appends `BookCreated` event, projects to `BooksView` |
+| `GET` | `/api/queries/books` | Query (read) | Lists books from `BooksView` with optional filters |
+| `POST` | `/api/commands/books` | Command (write) | Creates a book; appends `BookCreated` and projects to `BooksView` |
 
 ---
 
@@ -47,7 +53,7 @@ No authentication middleware is currently enforced on these endpoints. Future mi
 
 ### 3.1 Health Check
 
-Returns the operational status of the API gateway. Use this endpoint to verify that the backend service is running before the PySide6 client initiates catalog operations.
+Returns the operational status of the API gateway.
 
 #### Request
 
@@ -55,17 +61,13 @@ Returns the operational status of the API gateway. Use this endpoint to verify t
 GET /
 ```
 
-**Path Parameters:** None
-
-**Query Parameters:** None
-
+**Path Parameters:** None  
+**Query Parameters:** None  
 **Request Body:** None
 
 #### Response
 
 **Status Code:** `200 OK`
-
-**Response Body:**
 
 ```json
 {
@@ -87,52 +89,43 @@ GET /
 curl -X GET http://localhost:8000/
 ```
 
-```json
-{
-  "status": "healthy",
-  "system": "Smart Book Haven Core API",
-  "architecture": "CQRS & Event Sourcing Ready"
-}
-```
-
 ---
 
 ### 3.2 List Books (Query Pathway)
 
-Placeholder endpoint representing the **Query Pathway** for read operations. In production, this route will query the denormalized `BooksView` table on Somee.com. Currently returns static mock data for frontend integration testing.
+Reads the denormalized catalog directly from **BooksView**. Supports optional partial-match filters on title, author, and genre.
 
 #### Request
 
 ```
-GET /api/books
+GET /api/queries/books
 ```
 
-**Path Parameters:** None
+**Query Parameters:**
 
-**Query Parameters:** None *(future: `title`, `author`, `genre` filters per `SKILLS/book_catalog_management.md`)*
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `title` | string | No | Case-insensitive partial match on title |
+| `author` | string | No | Case-insensitive partial match on author |
+| `genre` | string | No | Case-insensitive partial match on genre |
 
-**Request Body:** None
+When no filters are supplied, the full catalog is returned ordered by title.
 
 #### Response
 
 **Status Code:** `200 OK`
 
-**Response Body:**
-
 ```json
 {
   "books": [
     {
-      "id": "mock-uuid-1",
+      "id": "550e8400-e29b-41d4-a716-446655440000",
       "title": "The Hobbit",
       "author": "J.R.R. Tolkien",
+      "genre": "Fantasy",
+      "isbn": "9780547928227",
+      "total_copies": 5,
       "available": 5
-    },
-    {
-      "id": "mock-uuid-2",
-      "title": "1984",
-      "author": "George Orwell",
-      "available": 3
     }
   ]
 }
@@ -140,37 +133,47 @@ GET /api/books
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
-| `books` | array | List of book objects |
-| `books[].id` | string | Unique book identifier (UUID string) |
+| `books` | array | List of book read models |
+| `books[].id` | string (UUID) | Book aggregate identifier |
 | `books[].title` | string | Book title |
 | `books[].author` | string | Author name |
-| `books[].available` | integer | Number of available copies for borrowing |
+| `books[].genre` | string | Genre category |
+| `books[].isbn` | string | ISBN |
+| `books[].total_copies` | integer | Total library copies |
+| `books[].available` | integer | Available copies for borrowing |
 
-#### Example
+#### Error Responses
+
+| Status Code | Condition | Response Body |
+| :--- | :--- | :--- |
+| `503 Service Unavailable` | Database connection failure or missing `backend/.env` | `{"detail": "Database operation failed"}` |
+
+#### Examples
 
 ```bash
-curl -X GET http://localhost:8000/api/books
+# Full catalog
+curl -X GET "http://localhost:8000/api/queries/books"
+
+# Filter by author
+curl -X GET "http://localhost:8000/api/queries/books?author=Tolkien"
+
+# Combined filters
+curl -X GET "http://localhost:8000/api/queries/books?title=1984&genre=Fiction"
 ```
 
 ---
 
 ### 3.3 Create Book (Command Pathway)
 
-Live **Command Pathway** endpoint. Validates input via Pydantic, generates a new aggregate UUID, appends a `BookCreated` event to the `Events` table, and projects the book into `BooksView` within a single SQL transaction.
+Validates input, appends a `BookCreated` event to **Events**, and projects the book into **BooksView** within a single SQL transaction.
 
 #### Request
 
 ```
-POST /api/books
+POST /api/commands/books
 ```
 
-**Path Parameters:** None
-
-**Query Parameters:** None
-
-**Request Body:**
-
-A JSON object validated by `CreateBookRequest` (aligned with `docs/database.md` and `FEATURES.md`):
+**Request Body** (`CreateBookRequest`):
 
 ```json
 {
@@ -188,15 +191,13 @@ A JSON object validated by `CreateBookRequest` (aligned with `docs/database.md` 
 | `title` | string | Yes | 1–255 chars | Book title |
 | `author` | string | Yes | 1–255 chars | Author name |
 | `genre` | string | Yes | 1–100 chars | Genre category |
-| `isbn` | string | Yes | 1–20 chars, unique in `BooksView` | International Standard Book Number |
-| `publication_year` | integer | Yes | 1000–2100 | Year of publication (stored in `EventData` only) |
-| `total_copies` | integer | Yes | ≥ 1 | Total library copies; `AvailableCopies` initialized to this value |
+| `isbn` | string | Yes | 1–20 chars, unique in `BooksView` | ISBN |
+| `publication_year` | integer | Yes | 1000–2100 | Stored in `EventData` only |
+| `total_copies` | integer | Yes | ≥ 1 | `AvailableCopies` initialized to this value |
 
 #### Response
 
 **Status Code:** `201 Created`
-
-**Response Body:**
 
 ```json
 {
@@ -211,10 +212,10 @@ A JSON object validated by `CreateBookRequest` (aligned with `docs/database.md` 
 | Field | Type | Description |
 | :--- | :--- | :--- |
 | `status` | string | Operation outcome (`"success"`) |
-| `event_id` | integer | Auto-generated BIGINT from the `Events` table |
-| `aggregate_id` | string (UUID) | Book aggregate identifier (`BookId` in `BooksView`) |
+| `event_id` | integer | Auto-generated BIGINT from `Events` |
+| `aggregate_id` | string (UUID) | Book aggregate identifier |
 | `event_type` | string | Domain event type (`"BookCreated"`) |
-| `message` | string | Human-readable confirmation including the submitted book title |
+| `message` | string | Human-readable confirmation |
 
 #### Error Responses
 
@@ -227,7 +228,7 @@ A JSON object validated by `CreateBookRequest` (aligned with `docs/database.md` 
 #### Example
 
 ```bash
-curl -X POST http://localhost:8000/api/books \
+curl -X POST http://localhost:8000/api/commands/books \
   -H "Content-Type: application/json" \
   -d '{
     "title": "The Hobbit",
@@ -239,27 +240,17 @@ curl -X POST http://localhost:8000/api/books \
   }'
 ```
 
-```json
-{
-  "status": "success",
-  "event_id": 42,
-  "aggregate_id": "550e8400-e29b-41d4-a716-446655440000",
-  "event_type": "BookCreated",
-  "message": "Book 'The Hobbit' created and event appended."
-}
-```
-
 ---
 
 ## 4. Error Responses
 
 | Status Code | Condition | Applies To |
 | :--- | :--- | :--- |
-| `422 Unprocessable Entity` | Malformed JSON or failed Pydantic validation | `POST /api/books` |
-| `409 Conflict` | Duplicate ISBN constraint violation | `POST /api/books` |
-| `503 Service Unavailable` | Database connection/query failure or missing `backend/.env` configuration | `POST /api/books` |
-| `405 Method Not Allowed` | Unsupported HTTP method on a defined path | All routes |
-| `404 Not Found` | Request to an undefined route | All routes |
+| `422 Unprocessable Entity` | Malformed JSON or failed Pydantic validation | `POST /api/commands/books` |
+| `409 Conflict` | Duplicate ISBN constraint violation | `POST /api/commands/books` |
+| `503 Service Unavailable` | Database failure or missing configuration | Command and query routes |
+| `405 Method Not Allowed` | Unsupported HTTP method | All routes |
+| `404 Not Found` | Undefined route | All routes |
 
 Standard error envelope:
 
@@ -273,7 +264,7 @@ Standard error envelope:
 
 ## 5. Interactive Documentation
 
-When the FastAPI server is running, auto-generated interactive documentation is available at:
+When the FastAPI server is running:
 
 | URL | Format |
 | :--- | :--- |
@@ -286,7 +277,8 @@ When the FastAPI server is running, auto-generated interactive documentation is 
 
 | Document | Description |
 | :--- | :--- |
-| `backend/main.py` | Source of truth for endpoint definitions |
+| `docs/backend.md` | CQRS package layout, event store, run instructions |
+| `backend/main.py` | Router registration and health check |
 | `ARCHITECTURE.md` | CQRS command and query pathway architecture |
 | `docs/database.md` | Event store and read model schema |
-| `SKILLS/book_catalog_management.md` | Detailed book catalog management workflow |
+| `SKILLS/book_catalog_management.md` | Book catalog management workflow |
