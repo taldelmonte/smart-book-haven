@@ -22,6 +22,12 @@ class Settings(BaseSettings):
     db_password: str | None = None
     db_driver: str = "ODBC Driver 17 for SQL Server"
     db_trust_server_certificate: bool = True
+    jwt_secret: str = "change-me-in-production"
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 60
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = "llama3.2"
+    ollama_timeout_seconds: int = 60
 
     @model_validator(mode="after")
     def validate_database_config(self) -> "Settings":

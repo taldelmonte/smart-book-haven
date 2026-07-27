@@ -38,3 +38,46 @@ class BookSearchFilters(BaseModel):
 
 class BookListResponse(BaseModel):
     books: list[BookReadModel]
+
+
+class ChartSlice(BaseModel):
+    label: str
+    value: int
+
+
+class BookStatisticsResponse(BaseModel):
+    genre_distribution: list[ChartSlice]
+    availability_distribution: list[ChartSlice]
+
+
+class BookExternalMetadata(BaseModel):
+    isbn: str
+    title: str | None = None
+    author: str | None = None
+    description: str | None = None
+    cover_image_url: str | None = None
+    genre: str | None = None
+    publication_year: int | None = None
+
+
+class UpdateBookRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    author: str = Field(min_length=1, max_length=255)
+    genre: str = Field(min_length=1, max_length=100)
+    isbn: str = Field(min_length=1, max_length=20)
+    publication_year: int = Field(ge=1000, le=2100)
+    total_copies: int = Field(ge=1)
+
+
+class BorrowBookRequest(BaseModel):
+    user_id: UUID
+    username: str = Field(min_length=1, max_length=150)
+
+
+class CommandResponse(BaseModel):
+    status: str
+    event_id: int
+    aggregate_id: UUID
+    event_type: str
+    message: str
+    loan_id: UUID | None = None
