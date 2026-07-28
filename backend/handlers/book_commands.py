@@ -6,7 +6,11 @@ from uuid import UUID, uuid4
 import pyodbc
 
 from backend.db.connection import get_sync_connection
-from backend.db.schema import ensure_loans_view_exists, ensure_users_view_exists
+from backend.db.schema import (
+    ensure_books_view_cover_column_exists,
+    ensure_loans_view_exists,
+    ensure_users_view_exists,
+)
 from backend.event_store.repository import EventStoreRepository
 from backend.handlers.book_queries import _list_books_sync
 from backend.handlers.user_queries import _get_user_by_id_sync
@@ -56,6 +60,7 @@ class BookCommandHandler:
             "publication_year": command.publication_year,
             "total_copies": command.total_copies,
             "available_copies": command.total_copies,
+            "cover_image_url": command.cover_image_url,
         }
         return await asyncio.to_thread(
             _persist_book_created_sync,
@@ -66,6 +71,7 @@ class BookCommandHandler:
             command.isbn,
             command.publication_year,
             command.total_copies,
+            command.cover_image_url,
             event_data,
         )
 
@@ -132,9 +138,11 @@ def _persist_book_created_sync(
     isbn: str,
     publication_year: int,
     total_copies: int,
+    cover_image_url: str | None,
     event_data: dict[str, Any],
 ) -> AppendEventResult:
     del publication_year
+    ensure_books_view_cover_column_exists()
     connection = get_sync_connection()
     try:
         result = EventStoreRepository._append_event_sync(
@@ -153,6 +161,7 @@ def _persist_book_created_sync(
             genre,
             isbn,
             total_copies,
+            cover_image_url,
         )
         connection.commit()
         return result
@@ -252,6 +261,7 @@ def _persist_book_returned_sync(loan_id: UUID) -> AppendEventResult:
 
 
 def _persist_book_updated_sync(book_id: UUID, command: UpdateBookRequest) -> AppendEventResult:
+    ensure_books_view_cover_column_exists()
     connection = get_sync_connection()
     try:
         cursor = connection.cursor()
@@ -286,6 +296,7 @@ def _persist_book_updated_sync(book_id: UUID, command: UpdateBookRequest) -> App
             "publication_year": command.publication_year,
             "total_copies": command.total_copies,
             "available_copies": new_available,
+            "cover_image_url": command.cover_image_url,
         }
         result = EventStoreRepository._append_event_sync(
             connection,
@@ -304,6 +315,7 @@ def _persist_book_updated_sync(book_id: UUID, command: UpdateBookRequest) -> App
             command.isbn,
             command.total_copies,
             new_available,
+            command.cover_image_url,
         )
         connection.commit()
         return result

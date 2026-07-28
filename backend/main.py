@@ -6,7 +6,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.routers import ai, auth
 from backend.routers.commands import books as command_books
 from backend.routers.gateway import books as gateway_books
+from backend.routers.gateway import images as gateway_images
 from backend.routers.queries import books as query_books
+from backend.routers.queries import dashboard as query_dashboard
 from backend.routers.queries import loans as query_loans
 from backend.routers.queries import users as query_users
 
@@ -29,10 +31,12 @@ app.add_middleware(
 app.include_router(command_books.router)
 app.include_router(query_books.router)
 app.include_router(query_books.alias_router)
+app.include_router(query_dashboard.router)
 app.include_router(query_loans.router)
 app.include_router(query_users.router)
 app.include_router(auth.router)
 app.include_router(gateway_books.router)
+app.include_router(gateway_images.router)
 app.include_router(ai.router)
 
 

@@ -82,6 +82,155 @@ QStatusBar {
     background: #ffffff;
     border-top: 1px solid #d8e0ea;
 }
+QFrame#sidebar {
+    background: #ffffff;
+    border-right: 1px solid #d8e0ea;
+}
+QLabel#brandLabel {
+    color: #0f172a;
+    font-size: 24px;
+    font-weight: 800;
+    padding-bottom: 18px;
+}
+QLabel#brandIcon, QLabel#loginLogo {
+    background: transparent;
+}
+QFrame#topHeader, QFrame#statCard {
+    background: #ffffff;
+    border: 1px solid #d8e0ea;
+    border-radius: 18px;
+}
+QLabel#pageTitle {
+    color: #0f172a;
+    font-size: 24px;
+    font-weight: 800;
+}
+QLabel#mutedLabel {
+    color: #64748b;
+}
+QLabel#userBadge {
+    background: #e8eef6;
+    color: #1e293b;
+    border-radius: 14px;
+    padding: 8px 12px;
+    font-weight: 600;
+}
+QLabel#statValue {
+    color: #2563eb;
+    font-size: 28px;
+    font-weight: 800;
+}
+QPushButton#navButton {
+    background: transparent;
+    color: #334155;
+    text-align: left;
+    padding: 12px 14px;
+    border-radius: 12px;
+}
+QPushButton#navButton:hover {
+    background: #eef3f9;
+    color: #0f172a;
+}
+QFrame#catalogHero {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #dbeafe, stop:1 #f5d0fe);
+    border: 1px solid #c7d2fe;
+    border-radius: 22px;
+}
+QLabel#heroTitle {
+    color: #0f172a;
+    font-size: 26px;
+    font-weight: 900;
+}
+QFrame#filterBar {
+    background: #ffffff;
+    border: 1px solid #d8e0ea;
+    border-radius: 18px;
+}
+QScrollArea#catalogScroll {
+    border: none;
+    background: transparent;
+}
+QFrame#bookCard {
+    background: #ffffff;
+    border: 1px solid #d8e0ea;
+    border-radius: 20px;
+}
+QFrame#bookCard:hover {
+    border: 1px solid #93c5fd;
+    background: #fbfdff;
+}
+QFrame#bookCard[selected="true"] {
+    border: 2px solid #2563eb;
+}
+QLabel#coverPlaceholder {
+    border-radius: 14px;
+    background: #e2e8f0;
+}
+QLabel#bookTitle {
+    color: #0f172a;
+    font-size: 17px;
+    font-weight: 800;
+}
+QLabel#genreBadge, QLabel#availableBadge, QLabel#unavailableBadge, QLabel#returnedBadge, QLabel#countPill {
+    border-radius: 13px;
+    padding: 6px 10px;
+    font-weight: 700;
+}
+QLabel#genreBadge {
+    background: #eef2ff;
+    color: #3730a3;
+}
+QLabel#availableBadge {
+    background: #dcfce7;
+    color: #166534;
+}
+QLabel#unavailableBadge {
+    background: #fee2e2;
+    color: #991b1b;
+}
+QLabel#returnedBadge {
+    background: #e2e8f0;
+    color: #334155;
+}
+QLabel#countPill {
+    background: #eff6ff;
+    color: #1d4ed8;
+}
+QLabel#emptyState {
+    color: #64748b;
+    font-size: 16px;
+    padding: 42px;
+}
+QFrame#filterDrawer {
+    background: #ffffff;
+    border: 1px solid #d8e0ea;
+    border-radius: 18px;
+}
+QLabel#filterTitle {
+    color: #0f172a;
+    font-size: 16px;
+    font-weight: 800;
+}
+QPushButton#chatFab {
+    background: #2563eb;
+    border: 3px solid #ffffff;
+    border-radius: 29px;
+    font-size: 14px;
+    font-weight: 800;
+}
+QPushButton#chatFab:hover { background: #1d4ed8; }
+QDialog#aiChatDialog { background: #f8fafc; }
+QLabel#chatTitle {
+    color: #0f172a;
+    font-size: 20px;
+    font-weight: 800;
+}
+QTextEdit#chatHistory {
+    background: #ffffff;
+    border: 1px solid #d8e0ea;
+    border-radius: 14px;
+    padding: 12px;
+}
 """
 
 DARK_THEME = """
@@ -165,6 +314,155 @@ QTableWidget {
 QStatusBar {
     background: #111827;
     border-top: 1px solid #243044;
+}
+QFrame#sidebar {
+    background: #0b1220;
+    border-right: 1px solid #243044;
+}
+QLabel#brandLabel {
+    color: #f8fafc;
+    font-size: 24px;
+    font-weight: 800;
+    padding-bottom: 18px;
+}
+QLabel#brandIcon, QLabel#loginLogo {
+    background: transparent;
+}
+QFrame#topHeader, QFrame#statCard {
+    background: #111827;
+    border: 1px solid #243044;
+    border-radius: 18px;
+}
+QLabel#pageTitle {
+    color: #f8fafc;
+    font-size: 24px;
+    font-weight: 800;
+}
+QLabel#mutedLabel {
+    color: #94a3b8;
+}
+QLabel#userBadge {
+    background: #1e293b;
+    color: #e2e8f0;
+    border-radius: 14px;
+    padding: 8px 12px;
+    font-weight: 600;
+}
+QLabel#statValue {
+    color: #60a5fa;
+    font-size: 28px;
+    font-weight: 800;
+}
+QPushButton#navButton {
+    background: transparent;
+    color: #cbd5e1;
+    text-align: left;
+    padding: 12px 14px;
+    border-radius: 12px;
+}
+QPushButton#navButton:hover {
+    background: #1e293b;
+    color: #f8fafc;
+}
+QFrame#catalogHero {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #172554, stop:1 #581c87);
+    border: 1px solid #334155;
+    border-radius: 22px;
+}
+QLabel#heroTitle {
+    color: #f8fafc;
+    font-size: 26px;
+    font-weight: 900;
+}
+QFrame#filterBar {
+    background: #111827;
+    border: 1px solid #243044;
+    border-radius: 18px;
+}
+QScrollArea#catalogScroll {
+    border: none;
+    background: transparent;
+}
+QFrame#bookCard {
+    background: #111827;
+    border: 1px solid #243044;
+    border-radius: 20px;
+}
+QFrame#bookCard:hover {
+    border: 1px solid #3b82f6;
+    background: #172033;
+}
+QFrame#bookCard[selected="true"] {
+    border: 2px solid #60a5fa;
+}
+QLabel#coverPlaceholder {
+    border-radius: 14px;
+    background: #1e293b;
+}
+QLabel#bookTitle {
+    color: #f8fafc;
+    font-size: 17px;
+    font-weight: 800;
+}
+QLabel#genreBadge, QLabel#availableBadge, QLabel#unavailableBadge, QLabel#returnedBadge, QLabel#countPill {
+    border-radius: 13px;
+    padding: 6px 10px;
+    font-weight: 700;
+}
+QLabel#genreBadge {
+    background: #312e81;
+    color: #e0e7ff;
+}
+QLabel#availableBadge {
+    background: #14532d;
+    color: #dcfce7;
+}
+QLabel#unavailableBadge {
+    background: #7f1d1d;
+    color: #fee2e2;
+}
+QLabel#returnedBadge {
+    background: #1e293b;
+    color: #cbd5e1;
+}
+QLabel#countPill {
+    background: #1e3a8a;
+    color: #dbeafe;
+}
+QLabel#emptyState {
+    color: #94a3b8;
+    font-size: 16px;
+    padding: 42px;
+}
+QFrame#filterDrawer {
+    background: #111827;
+    border: 1px solid #243044;
+    border-radius: 18px;
+}
+QLabel#filterTitle {
+    color: #f8fafc;
+    font-size: 16px;
+    font-weight: 800;
+}
+QPushButton#chatFab {
+    background: #2563eb;
+    border: 3px solid #0f172a;
+    border-radius: 29px;
+    font-size: 14px;
+    font-weight: 800;
+}
+QPushButton#chatFab:hover { background: #3b82f6; }
+QDialog#aiChatDialog { background: #0f172a; }
+QLabel#chatTitle {
+    color: #f8fafc;
+    font-size: 20px;
+    font-weight: 800;
+}
+QTextEdit#chatHistory {
+    background: #0b1220;
+    border: 1px solid #334155;
+    border-radius: 14px;
+    padding: 12px;
 }
 """
 

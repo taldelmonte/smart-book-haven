@@ -12,6 +12,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.branding import apply_window_branding
+
 
 class BorrowedBooksDialog(QDialog):
     """Modal dialog showing currently active loans."""
@@ -20,6 +22,7 @@ class BorrowedBooksDialog(QDialog):
         super().__init__(parent)
         self.presenter = None
         self.setWindowTitle("Borrowed Books")
+        apply_window_branding(self)
         self.setModal(True)
         self.resize(820, 480)
         self.init_ui()

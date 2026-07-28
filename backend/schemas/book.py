@@ -10,6 +10,7 @@ class CreateBookRequest(BaseModel):
     isbn: str = Field(min_length=1, max_length=20)
     publication_year: int = Field(ge=1000, le=2100)
     total_copies: int = Field(ge=1)
+    cover_image_url: str | None = Field(default=None, max_length=1000)
 
 
 class CreateBookResponse(BaseModel):
@@ -28,6 +29,7 @@ class BookReadModel(BaseModel):
     isbn: str
     total_copies: int
     available: int
+    cover_image_url: str | None = None
 
 
 class BookSearchFilters(BaseModel):
@@ -38,6 +40,9 @@ class BookSearchFilters(BaseModel):
 
 class BookListResponse(BaseModel):
     books: list[BookReadModel]
+    total: int
+    offset: int = Field(ge=0)
+    limit: int = Field(ge=1)
 
 
 class ChartSlice(BaseModel):
@@ -67,6 +72,7 @@ class UpdateBookRequest(BaseModel):
     isbn: str = Field(min_length=1, max_length=20)
     publication_year: int = Field(ge=1000, le=2100)
     total_copies: int = Field(ge=1)
+    cover_image_url: str | None = Field(default=None, max_length=1000)
 
 
 class BorrowBookRequest(BaseModel):

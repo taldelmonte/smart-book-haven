@@ -5,6 +5,7 @@ from uuid import UUID
 import pyodbc
 
 from backend.db.connection import get_sync_connection
+from backend.db.schema import ensure_books_view_cover_column_exists
 from backend.schemas.book import BookReadModel, BookSearchFilters, ChartSlice
 
 logger = logging.getLogger(__name__)
@@ -17,37 +18,60 @@ class BookQueryHandler:
         filters = filters or BookSearchFilters()
         return await asyncio.to_thread(_list_books_sync, filters)
 
+    async def list_books_page(
+        self,
+        filters: BookSearchFilters,
+        offset: int,
+        limit: int,
+    ) -> tuple[list[BookReadModel], int]:
+        return await asyncio.to_thread(_list_books_page_sync, filters, offset, limit)
+
     async def get_statistics(self) -> tuple[list[ChartSlice], list[ChartSlice]]:
         return await asyncio.to_thread(_get_statistics_sync)
 
 
 def _list_books_sync(filters: BookSearchFilters) -> list[BookReadModel]:
+    books, _total = _list_books_page_sync(filters, offset=0, limit=10000)
+    return books
+
+
+def _list_books_page_sync(
+    filters: BookSearchFilters,
+    offset: int,
+    limit: int,
+) -> tuple[list[BookReadModel], int]:
+    ensure_books_view_cover_column_exists()
     connection = get_sync_connection()
     try:
-        query = """
-            SELECT BookId, Title, Author, Genre, ISBN, TotalCopies, AvailableCopies
-            FROM BooksView
-            WHERE 1 = 1
-        """
+        where_clause = " WHERE 1 = 1"
         params: list[str] = []
-
         if filters.title:
-            query += " AND LOWER(Title) LIKE LOWER(?)"
+            where_clause += " AND LOWER(Title) LIKE LOWER(?)"
             params.append(f"%{filters.title}%")
         if filters.author:
-            query += " AND LOWER(Author) LIKE LOWER(?)"
+            where_clause += " AND LOWER(Author) LIKE LOWER(?)"
             params.append(f"%{filters.author}%")
         if filters.genre:
-            query += " AND LOWER(Genre) LIKE LOWER(?)"
+            where_clause += " AND LOWER(Genre) LIKE LOWER(?)"
             params.append(f"%{filters.genre}%")
 
-        query += " ORDER BY Title ASC;"
+        count_query = f"SELECT COUNT(*) FROM BooksView{where_clause};"
+        page_query = f"""
+            SELECT BookId, Title, Author, Genre, ISBN, TotalCopies, AvailableCopies, CoverImageUrl
+            FROM BooksView
+            {where_clause}
+            ORDER BY Title ASC
+            OFFSET ? ROWS FETCH NEXT ? ROWS ONLY;
+        """
 
         cursor = connection.cursor()
         try:
-            cursor.execute(query, params)
+            cursor.execute(count_query, params)
+            total_row = cursor.fetchone()
+            total = int(total_row[0]) if total_row else 0
+            cursor.execute(page_query, [*params, offset, limit])
             rows = cursor.fetchall()
-            return [_row_to_read_model(row) for row in rows]
+            return [_row_to_read_model(row) for row in rows], total
         finally:
             cursor.close()
     finally:
@@ -109,4 +133,5 @@ def _row_to_read_model(row: pyodbc.Row) -> BookReadModel:
         isbn=str(row[4]),
         total_copies=int(row[5]),
         available=int(row[6]),
+        cover_image_url=str(row[7]) if row[7] is not None else None,
     )

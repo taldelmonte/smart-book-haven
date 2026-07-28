@@ -1,9 +1,10 @@
 import logging
 
 import pyodbc
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import ValidationError
 
+from backend.auth.dependencies import CurrentUser, get_current_user
 from backend.db.schema import ensure_loans_view_exists
 from backend.handlers.loan_queries import LoanQueryHandler
 from backend.schemas.loan import LoanListResponse
@@ -17,10 +18,12 @@ _handler = LoanQueryHandler()
 @router.get("/loans", response_model=LoanListResponse)
 async def list_loans(
     active_only: bool = Query(default=False, description="Return only active loans"),
+    current_user: CurrentUser = Depends(get_current_user),
 ) -> LoanListResponse:
     try:
         ensure_loans_view_exists()
-        loans = await _handler.list_loans(active_only=active_only)
+        user_id = current_user.user_id if current_user.role == "Reader" else None
+        loans = await _handler.list_loans(active_only=active_only, user_id=user_id)
     except ValidationError:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Database configuration incomplete")
     except ValueError as exc:

@@ -69,3 +69,29 @@ def ensure_loans_view_exists() -> None:
         raise
     finally:
         connection.close()
+
+
+def ensure_books_view_cover_column_exists() -> None:
+    """Add optional cover image support to an existing BooksView table."""
+    connection = get_sync_connection()
+    try:
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                """
+                IF OBJECT_ID(N'dbo.BooksView', N'U') IS NOT NULL
+                   AND COL_LENGTH(N'dbo.BooksView', N'CoverImageUrl') IS NULL
+                BEGIN
+                    ALTER TABLE BooksView ADD CoverImageUrl NVARCHAR(1000) NULL;
+                END
+                """
+            )
+            connection.commit()
+        finally:
+            cursor.close()
+    except pyodbc.Error:
+        connection.rollback()
+        logger.exception("Failed to ensure BooksView CoverImageUrl column exists")
+        raise
+    finally:
+        connection.close()

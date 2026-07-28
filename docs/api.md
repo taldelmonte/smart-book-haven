@@ -31,7 +31,13 @@ All endpoints accept and return **JSON** (`application/json`) unless otherwise n
 
 ### 1.3 Authentication
 
-No authentication middleware is currently enforced. Future milestones will require session tokens for protected command routes (see `FEATURES.md` §2).
+Protected routes require a JWT access token returned by `/api/auth/login` or `/api/auth/register`.
+
+```
+Authorization: Bearer <access_token>
+```
+
+Role-based access is enforced on command routes, loan/user queries, dashboard queries, and cover uploads.
 
 ### 1.4 Database Configuration
 
@@ -44,8 +50,19 @@ Command and query routes require a configured Somee.com SQL Server connection vi
 | Method | Path | CQRS Role | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/` | Health check | Returns API gateway status |
+| `POST` | `/api/auth/login` | Auth | Authenticates a user and returns a JWT |
+| `POST` | `/api/auth/register` | Auth / Command | Registers a Reader or Librarian through `UserRegistered` |
 | `GET` | `/api/queries/books` | Query (read) | Lists books from `BooksView` with optional filters |
+| `GET` | `/api/queries/dashboard/reader` | Query (read) | Returns personal Reader dashboard statistics |
+| `GET` | `/api/queries/dashboard/librarian` | Query (read) | Returns operational Librarian dashboard statistics |
+| `GET` | `/api/queries/loans` | Query (read) | Returns personal loans for Readers or all loans for Librarians |
+| `GET` | `/api/queries/users` | Query (read) | Lists users for Librarians |
 | `POST` | `/api/commands/books` | Command (write) | Creates a book; appends `BookCreated` and projects to `BooksView` |
+| `PUT` | `/api/commands/books/{book_id}` | Command (write) | Updates a book; Librarian only |
+| `DELETE` | `/api/commands/books/{book_id}` | Command (write) | Deletes a book; Librarian only |
+| `POST` | `/api/commands/books/{book_id}/borrow` | Command (write) | Borrows a book for the authenticated Reader |
+| `POST` | `/api/commands/loans/{loan_id}/return` | Command (write) | Returns a loan; Reader-own or Librarian-any |
+| `POST` | `/api/gateway/images/covers` | Gateway | Uploads a cover image to Cloudinary; Librarian only |
 
 ---
 
@@ -125,7 +142,8 @@ When no filters are supplied, the full catalog is returned ordered by title.
       "genre": "Fantasy",
       "isbn": "9780547928227",
       "total_copies": 5,
-      "available": 5
+      "available": 5,
+      "cover_image_url": "https://res.cloudinary.com/example/image/upload/covers/hobbit.jpg"
     }
   ]
 }
@@ -141,12 +159,63 @@ When no filters are supplied, the full catalog is returned ordered by title.
 | `books[].isbn` | string | ISBN |
 | `books[].total_copies` | integer | Total library copies |
 | `books[].available` | integer | Available copies for borrowing |
+| `books[].cover_image_url` | string/null | Optional persisted cover image URL |
 
 #### Error Responses
 
 | Status Code | Condition | Response Body |
 | :--- | :--- | :--- |
 | `503 Service Unavailable` | Database connection failure or missing `backend/.env` | `{"detail": "Database operation failed"}` |
+
+---
+
+### 3.2.1 Dashboard Queries
+
+Reader dashboard:
+
+```
+GET /api/queries/dashboard/reader
+Authorization: Bearer <reader_token>
+```
+
+Response:
+
+```json
+{
+  "active_loans": 2,
+  "returned_loans": 8,
+  "favorite_genre": "Fantasy",
+  "genre_distribution": [{"label": "Fantasy", "value": 4}],
+  "loan_status_distribution": [
+    {"label": "Active", "value": 2},
+    {"label": "Returned", "value": 8}
+  ]
+}
+```
+
+Librarian dashboard:
+
+```
+GET /api/queries/dashboard/librarian
+Authorization: Bearer <librarian_token>
+```
+
+Response:
+
+```json
+{
+  "total_books": 120,
+  "total_copies": 300,
+  "available_copies": 241,
+  "active_loans": 59,
+  "registered_users": 42,
+  "genre_distribution": [{"label": "Science", "value": 20}],
+  "availability_distribution": [
+    {"label": "Available", "value": 241},
+    {"label": "Borrowed", "value": 59}
+  ]
+}
+```
 
 #### Examples
 
@@ -182,7 +251,8 @@ POST /api/commands/books
   "genre": "Fantasy",
   "isbn": "9780547928227",
   "publication_year": 1937,
-  "total_copies": 5
+  "total_copies": 5,
+  "cover_image_url": "https://res.cloudinary.com/example/image/upload/covers/hobbit.jpg"
 }
 ```
 
@@ -194,6 +264,7 @@ POST /api/commands/books
 | `isbn` | string | Yes | 1–20 chars, unique in `BooksView` | ISBN |
 | `publication_year` | integer | Yes | 1000–2100 | Stored in `EventData` only |
 | `total_copies` | integer | Yes | ≥ 1 | `AvailableCopies` initialized to this value |
+| `cover_image_url` | string/null | No | ≤ 1000 chars | Optional persisted cover URL |
 
 #### Response
 
@@ -216,6 +287,43 @@ POST /api/commands/books
 | `aggregate_id` | string (UUID) | Book aggregate identifier |
 | `event_type` | string | Domain event type (`"BookCreated"`) |
 | `message` | string | Human-readable confirmation |
+
+#### Authorization
+
+Requires `Librarian`.
+
+---
+
+### 3.4 Upload Cover Image
+
+Uploads a base64-encoded image to Cloudinary and returns the secure URL that can be stored on a book command.
+
+#### Request
+
+```
+POST /api/gateway/images/covers
+Authorization: Bearer <librarian_token>
+```
+
+```json
+{
+  "filename": "hobbit.jpg",
+  "content_base64": "<base64-content>",
+  "content_type": "image/jpeg"
+}
+```
+
+#### Response
+
+```json
+{
+  "url": "https://res.cloudinary.com/example/image/upload/smart-book-haven/covers/hobbit.jpg"
+}
+```
+
+#### Configuration
+
+Requires `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` in `backend/.env`.
 
 #### Error Responses
 

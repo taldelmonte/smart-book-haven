@@ -14,11 +14,15 @@ logger = logging.getLogger(__name__)
 class LoanQueryHandler:
     """Handles read-side loan queries against the LoansView projection."""
 
-    async def list_loans(self, active_only: bool = False) -> list[LoanReadModel]:
-        return await asyncio.to_thread(_list_loans_sync, active_only)
+    async def list_loans(
+        self,
+        active_only: bool = False,
+        user_id: UUID | None = None,
+    ) -> list[LoanReadModel]:
+        return await asyncio.to_thread(_list_loans_sync, active_only, user_id)
 
 
-def _list_loans_sync(active_only: bool) -> list[LoanReadModel]:
+def _list_loans_sync(active_only: bool, user_id: UUID | None = None) -> list[LoanReadModel]:
     connection = get_sync_connection()
     try:
         cursor = connection.cursor()
@@ -26,12 +30,17 @@ def _list_loans_sync(active_only: bool) -> list[LoanReadModel]:
             query = """
                 SELECT LoanId, BookId, BookTitle, UserId, Username, BorrowedAt, ReturnedAt, IsActive
                 FROM LoansView
+                WHERE 1 = 1
             """
+            params: list[str] = []
             if active_only:
-                query += " WHERE IsActive = 1"
+                query += " AND IsActive = 1"
+            if user_id is not None:
+                query += " AND UserId = ?"
+                params.append(str(user_id))
             query += " ORDER BY BorrowedAt DESC;"
 
-            cursor.execute(query)
+            cursor.execute(query, params)
             rows = cursor.fetchall()
             return [_row_to_loan(row) for row in rows]
         finally:

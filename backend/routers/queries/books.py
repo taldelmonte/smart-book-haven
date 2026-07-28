@@ -18,11 +18,13 @@ async def _list_books_impl(
     title: str | None,
     author: str | None,
     genre: str | None,
+    offset: int,
+    limit: int,
 ) -> BookListResponse:
     """Shared query pathway: read catalog from the BooksView projection."""
     filters = BookSearchFilters(title=title, author=author, genre=genre)
     try:
-        books = await _handler.list_books(filters)
+        books, total = await _handler.list_books_page(filters, offset=offset, limit=limit)
     except ValidationError:
         logger.exception("Database configuration incomplete")
         raise HTTPException(
@@ -42,7 +44,7 @@ async def _list_books_impl(
             detail="Database operation failed",
         )
 
-    return BookListResponse(books=books)
+    return BookListResponse(books=books, total=total, offset=offset, limit=limit)
 
 
 async def _get_statistics_impl() -> BookStatisticsResponse:
@@ -84,9 +86,17 @@ async def list_books(
     title: str | None = Query(default=None, description="Partial match on book title"),
     author: str | None = Query(default=None, description="Partial match on author name"),
     genre: str | None = Query(default=None, description="Partial match on genre"),
+    offset: int = Query(default=0, ge=0, description="Zero-based result offset"),
+    limit: int = Query(default=24, ge=1, le=100, description="Maximum books to return"),
 ) -> BookListResponse:
     """Query pathway: read catalog from the BooksView projection."""
-    return await _list_books_impl(title=title, author=author, genre=genre)
+    return await _list_books_impl(
+        title=title,
+        author=author,
+        genre=genre,
+        offset=offset,
+        limit=limit,
+    )
 
 
 @alias_router.get("/books", response_model=BookListResponse)
@@ -94,6 +104,14 @@ async def list_books_alias(
     title: str | None = Query(default=None, description="Partial match on book title"),
     author: str | None = Query(default=None, description="Partial match on author name"),
     genre: str | None = Query(default=None, description="Partial match on genre"),
+    offset: int = Query(default=0, ge=0, description="Zero-based result offset"),
+    limit: int = Query(default=24, ge=1, le=100, description="Maximum books to return"),
 ) -> BookListResponse:
     """Alias for GET /api/books — same BooksView query as /api/queries/books."""
-    return await _list_books_impl(title=title, author=author, genre=genre)
+    return await _list_books_impl(
+        title=title,
+        author=author,
+        genre=genre,
+        offset=offset,
+        limit=limit,
+    )

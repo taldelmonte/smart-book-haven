@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.branding import apply_window_branding
+
 
 class BookDetailsDialog(QDialog):
     """Full book details window opened via double-click."""
@@ -18,6 +20,7 @@ class BookDetailsDialog(QDialog):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Book Details")
+        apply_window_branding(self)
         self.resize(720, 520)
         self.init_ui()
 

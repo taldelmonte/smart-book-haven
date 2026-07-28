@@ -62,7 +62,6 @@ class LoginPresenter:
             username=str(body["username"]),
             role=str(body["role"]),
         )
-        self.view.show_success("Successfully logged in!")
         self.view.accept()
 
     def _post(self, url: str, payload: dict[str, Any]) -> requests.Response | None:

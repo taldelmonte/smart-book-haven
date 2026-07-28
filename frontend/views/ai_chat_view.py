@@ -9,6 +9,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from ui.branding import apply_window_branding
+
 
 class AiChatView(QDialog):
     def __init__(self, parent: object | None = None) -> None:
@@ -18,14 +20,23 @@ class AiChatView(QDialog):
 
     def init_ui(self) -> None:
         self.setWindowTitle("Library AI Assistant")
-        self.resize(520, 420)
+        apply_window_branding(self)
+        self.resize(460, 560)
+        self.setObjectName("aiChatDialog")
 
         layout = QVBoxLayout(self)
-        intro = QLabel("Ask about library rules, recommendations, or catalog search.")
+        layout.setContentsMargins(20, 20, 20, 18)
+        layout.setSpacing(12)
+        title = QLabel("Library assistant")
+        title.setObjectName("chatTitle")
+        layout.addWidget(title)
+        intro = QLabel("Ask for recommendations, catalog help, or library rules.")
+        intro.setObjectName("mutedLabel")
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
         self.history_view = QTextEdit()
+        self.history_view.setObjectName("chatHistory")
         self.history_view.setReadOnly(True)
         self.history_view.setPlaceholderText("Conversation history will appear here.")
         layout.addWidget(self.history_view)
@@ -34,6 +45,7 @@ class AiChatView(QDialog):
         self.message_input = QLineEdit()
         self.message_input.setPlaceholderText("Type your question...")
         self.send_btn = QPushButton("Send")
+        self.send_btn.setObjectName("chatSendButton")
         input_row.addWidget(self.message_input)
         input_row.addWidget(self.send_btn)
         layout.addLayout(input_row)
@@ -53,8 +65,8 @@ class AiChatView(QDialog):
             self.presenter.handle_send_message(self.message_input.text())
 
     def append_message(self, role: str, content: str) -> None:
-        prefix = "You" if role == "user" else "Assistant"
-        self.history_view.append(f"{prefix}: {content}")
+        label = "You" if role == "user" else "Assistant"
+        self.history_view.append(f"<b>{label}</b><br>{content}<br>")
 
     def clear_input(self) -> None:
         self.message_input.clear()

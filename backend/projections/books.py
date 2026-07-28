@@ -20,6 +20,7 @@ class BooksProjection:
         genre: str,
         isbn: str,
         total_copies: int,
+        cover_image_url: str | None = None,
     ) -> None:
         connection = await get_connection()
         try:
@@ -32,6 +33,7 @@ class BooksProjection:
                 genre,
                 isbn,
                 total_copies,
+                cover_image_url,
             )
             connection.commit()
         except pyodbc.Error:
@@ -50,13 +52,15 @@ class BooksProjection:
         genre: str,
         isbn: str,
         total_copies: int,
+        cover_image_url: str | None = None,
     ) -> None:
         cursor = connection.cursor()
         try:
             cursor.execute(
                 """
-                INSERT INTO BooksView (BookId, Title, Author, Genre, ISBN, TotalCopies, AvailableCopies)
-                VALUES (?, ?, ?, ?, ?, ?, ?);
+                INSERT INTO BooksView
+                    (BookId, Title, Author, Genre, ISBN, TotalCopies, AvailableCopies, CoverImageUrl)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     str(book_id),
@@ -66,6 +70,7 @@ class BooksProjection:
                     isbn,
                     total_copies,
                     total_copies,
+                    cover_image_url,
                 ),
             )
         finally:
@@ -123,6 +128,7 @@ class BooksProjection:
         isbn: str,
         total_copies: int,
         available_copies: int,
+        cover_image_url: str | None,
     ) -> None:
         cursor = connection.cursor()
         try:
@@ -130,10 +136,19 @@ class BooksProjection:
                 """
                 UPDATE BooksView
                 SET Title = ?, Author = ?, Genre = ?, ISBN = ?,
-                    TotalCopies = ?, AvailableCopies = ?
+                    TotalCopies = ?, AvailableCopies = ?, CoverImageUrl = ?
                 WHERE BookId = ?;
                 """,
-                (title, author, genre, isbn, total_copies, available_copies, str(book_id)),
+                (
+                    title,
+                    author,
+                    genre,
+                    isbn,
+                    total_copies,
+                    available_copies,
+                    cover_image_url,
+                    str(book_id),
+                ),
             )
             if cursor.rowcount == 0:
                 raise pyodbc.Error(f"Book not found for update: {book_id}")

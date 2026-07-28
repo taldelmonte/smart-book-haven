@@ -1,9 +1,10 @@
 import logging
 
 import pyodbc
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import ValidationError
 
+from backend.auth.dependencies import CurrentUser, require_librarian
 from backend.db.schema import ensure_users_view_exists
 from backend.handlers.user_queries import UserQueryHandler
 from backend.schemas.user import UserListResponse
@@ -15,7 +16,9 @@ _handler = UserQueryHandler()
 
 
 @router.get("/users", response_model=UserListResponse)
-async def list_users() -> UserListResponse:
+async def list_users(
+    _current_user: CurrentUser = Depends(require_librarian),
+) -> UserListResponse:
     try:
         ensure_users_view_exists()
         users = await _handler.list_users()
