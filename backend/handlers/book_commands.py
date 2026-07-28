@@ -6,15 +6,31 @@ from uuid import UUID, uuid4
 import pyodbc
 
 from backend.db.connection import get_sync_connection
+from backend.db.schema import ensure_loans_view_exists, ensure_users_view_exists
 from backend.event_store.repository import EventStoreRepository
+from backend.handlers.book_queries import _list_books_sync
+from backend.handlers.user_queries import _get_user_by_id_sync
 from backend.projections.books import BooksProjection
-from backend.schemas.book import CreateBookRequest
+from backend.projections.loans import LoansProjection
+from backend.schemas.book import (
+    BookSearchFilters,
+    BorrowBookRequest,
+    CreateBookRequest,
+    UpdateBookRequest,
+)
 from backend.schemas.event import AppendEventResult
+
+_BLOCKED_USERNAMES = {"library", "admin", "system", "guest", "anonymous"}
 
 logger = logging.getLogger(__name__)
 
 AGGREGATE_TYPE_BOOK = "Book"
+AGGREGATE_TYPE_LOAN = "Loan"
 EVENT_TYPE_BOOK_CREATED = "BookCreated"
+EVENT_TYPE_BOOK_BORROWED = "BookBorrowed"
+EVENT_TYPE_BOOK_RETURNED = "BookReturned"
+EVENT_TYPE_BOOK_UPDATED = "BookUpdated"
+EVENT_TYPE_BOOK_DELETED = "BookDeleted"
 
 
 class BookCommandHandler:
@@ -24,9 +40,11 @@ class BookCommandHandler:
         self,
         event_store: EventStoreRepository | None = None,
         books_projection: BooksProjection | None = None,
+        loans_projection: LoansProjection | None = None,
     ) -> None:
         self._event_store = event_store or EventStoreRepository()
         self._books_projection = books_projection or BooksProjection()
+        self._loans_projection = loans_projection or LoansProjection()
 
     async def create_book(self, command: CreateBookRequest) -> AppendEventResult:
         aggregate_id = uuid4()
@@ -51,6 +69,60 @@ class BookCommandHandler:
             event_data,
         )
 
+    async def borrow_book(self, book_id: UUID, command: BorrowBookRequest) -> tuple[AppendEventResult, UUID]:
+        ensure_loans_view_exists()
+        ensure_users_view_exists()
+        books = _list_books_sync(BookSearchFilters())
+        book = next((item for item in books if item.id == book_id), None)
+        if book is None:
+            raise ValueError("Book not found")
+        if book.available <= 0:
+            raise ValueError("No available copies to borrow")
+
+        borrower = await asyncio.to_thread(_get_user_by_id_sync, command.user_id)
+        if borrower is None:
+            raise ValueError("Borrower must be a registered user account")
+        if borrower.username != command.username:
+            raise ValueError("Borrower username does not match the registered account")
+        if not _is_valid_registered_username(borrower.username):
+            raise ValueError("Books can only be assigned to registered user accounts")
+        if borrower.role not in {"Reader", "Librarian"}:
+            raise ValueError("Borrower role is not allowed")
+
+        loan_id = uuid4()
+        return await asyncio.to_thread(
+            _persist_book_borrowed_sync,
+            book_id,
+            loan_id,
+            book.title,
+            borrower.id,
+            borrower.username,
+        )
+
+    async def return_book(self, loan_id: UUID) -> AppendEventResult:
+        ensure_loans_view_exists()
+        return await asyncio.to_thread(_persist_book_returned_sync, loan_id)
+
+    async def update_book(self, book_id: UUID, command: UpdateBookRequest) -> AppendEventResult:
+        return await asyncio.to_thread(_persist_book_updated_sync, book_id, command)
+
+    async def delete_book(self, book_id: UUID) -> AppendEventResult:
+        ensure_loans_view_exists()
+        return await asyncio.to_thread(_persist_book_deleted_sync, book_id)
+
+
+def _is_valid_registered_username(username: str) -> bool:
+    cleaned = username.strip().lower()
+    if not cleaned or cleaned in _BLOCKED_USERNAMES:
+        return False
+    if "library" in cleaned:
+        return False
+    return True
+
+
+def _get_next_version_sync(connection: pyodbc.Connection, aggregate_id: UUID) -> int:
+    return EventStoreRepository._get_next_version_sync(connection, aggregate_id)
+
 
 def _persist_book_created_sync(
     aggregate_id: UUID,
@@ -62,7 +134,7 @@ def _persist_book_created_sync(
     total_copies: int,
     event_data: dict[str, Any],
 ) -> AppendEventResult:
-    del publication_year  # Stored in EventData only; not projected to BooksView.
+    del publication_year
     connection = get_sync_connection()
     try:
         result = EventStoreRepository._append_event_sync(
@@ -82,6 +154,192 @@ def _persist_book_created_sync(
             isbn,
             total_copies,
         )
+        connection.commit()
+        return result
+    except pyodbc.Error:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def _persist_book_borrowed_sync(
+    book_id: UUID,
+    loan_id: UUID,
+    book_title: str,
+    user_id: UUID,
+    username: str,
+) -> tuple[AppendEventResult, UUID]:
+    connection = get_sync_connection()
+    try:
+        version = _get_next_version_sync(connection, book_id)
+        event_data: dict[str, Any] = {
+            "book_id": str(book_id),
+            "loan_id": str(loan_id),
+            "user_id": str(user_id),
+            "username": username,
+            "copies": 1,
+        }
+        result = EventStoreRepository._append_event_sync(
+            connection,
+            book_id,
+            AGGREGATE_TYPE_BOOK,
+            EVENT_TYPE_BOOK_BORROWED,
+            event_data,
+            version=version,
+        )
+        BooksProjection._project_book_borrowed_sync(connection, book_id, 1)
+        LoansProjection._project_loan_created_sync(
+            connection,
+            loan_id,
+            book_id,
+            book_title,
+            user_id,
+            username,
+        )
+        connection.commit()
+        return result, loan_id
+    except pyodbc.Error:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def _persist_book_returned_sync(loan_id: UUID) -> AppendEventResult:
+    connection = get_sync_connection()
+    try:
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                """
+                SELECT BookId
+                FROM LoansView
+                WHERE LoanId = ? AND IsActive = 1;
+                """,
+                (str(loan_id),),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                raise ValueError("Active loan not found")
+            book_id = UUID(str(row[0]))
+        finally:
+            cursor.close()
+
+        version = _get_next_version_sync(connection, book_id)
+        event_data: dict[str, Any] = {
+            "loan_id": str(loan_id),
+            "book_id": str(book_id),
+            "copies": 1,
+        }
+        result = EventStoreRepository._append_event_sync(
+            connection,
+            book_id,
+            AGGREGATE_TYPE_BOOK,
+            EVENT_TYPE_BOOK_RETURNED,
+            event_data,
+            version=version,
+        )
+        LoansProjection._project_loan_returned_sync(connection, loan_id)
+        BooksProjection._project_book_returned_sync(connection, book_id, 1)
+        connection.commit()
+        return result
+    except pyodbc.Error:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def _persist_book_updated_sync(book_id: UUID, command: UpdateBookRequest) -> AppendEventResult:
+    connection = get_sync_connection()
+    try:
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                """
+                SELECT TotalCopies, AvailableCopies
+                FROM BooksView
+                WHERE BookId = ?;
+                """,
+                (str(book_id),),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                raise ValueError("Book not found")
+            old_total = int(row[0])
+            old_available = int(row[1])
+        finally:
+            cursor.close()
+
+        borrowed = old_total - old_available
+        if command.total_copies < borrowed:
+            raise ValueError("Total copies cannot be less than currently borrowed copies")
+        new_available = command.total_copies - borrowed
+
+        version = _get_next_version_sync(connection, book_id)
+        event_data: dict[str, Any] = {
+            "title": command.title,
+            "author": command.author,
+            "genre": command.genre,
+            "isbn": command.isbn,
+            "publication_year": command.publication_year,
+            "total_copies": command.total_copies,
+            "available_copies": new_available,
+        }
+        result = EventStoreRepository._append_event_sync(
+            connection,
+            book_id,
+            AGGREGATE_TYPE_BOOK,
+            EVENT_TYPE_BOOK_UPDATED,
+            event_data,
+            version=version,
+        )
+        BooksProjection._project_book_updated_sync(
+            connection,
+            book_id,
+            command.title,
+            command.author,
+            command.genre,
+            command.isbn,
+            command.total_copies,
+            new_available,
+        )
+        connection.commit()
+        return result
+    except pyodbc.Error:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def _persist_book_deleted_sync(book_id: UUID) -> AppendEventResult:
+    connection = get_sync_connection()
+    try:
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                "SELECT COUNT(*) FROM LoansView WHERE BookId = ? AND IsActive = 1;",
+                (str(book_id),),
+            )
+            row = cursor.fetchone()
+            if row and int(row[0]) > 0:
+                raise ValueError("Cannot delete a book with active loans")
+        finally:
+            cursor.close()
+
+        version = _get_next_version_sync(connection, book_id)
+        event_data: dict[str, Any] = {"book_id": str(book_id)}
+        result = EventStoreRepository._append_event_sync(
+            connection,
+            book_id,
+            AGGREGATE_TYPE_BOOK,
+            EVENT_TYPE_BOOK_DELETED,
+            event_data,
+            version=version,
+        )
+        BooksProjection._project_book_deleted_sync(connection, book_id)
         connection.commit()
         return result
     except pyodbc.Error:

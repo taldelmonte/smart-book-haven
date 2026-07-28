@@ -70,3 +70,82 @@ class BooksProjection:
             )
         finally:
             cursor.close()
+
+    @staticmethod
+    def _project_book_borrowed_sync(
+        connection: pyodbc.Connection,
+        book_id: UUID,
+        copies: int,
+    ) -> None:
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                """
+                UPDATE BooksView
+                SET AvailableCopies = AvailableCopies - ?
+                WHERE BookId = ? AND AvailableCopies >= ?;
+                """,
+                (copies, str(book_id), copies),
+            )
+            if cursor.rowcount == 0:
+                raise pyodbc.Error(f"Unable to borrow {copies} copies for book {book_id}")
+        finally:
+            cursor.close()
+
+    @staticmethod
+    def _project_book_returned_sync(
+        connection: pyodbc.Connection,
+        book_id: UUID,
+        copies: int,
+    ) -> None:
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                """
+                UPDATE BooksView
+                SET AvailableCopies = AvailableCopies + ?
+                WHERE BookId = ?;
+                """,
+                (copies, str(book_id)),
+            )
+            if cursor.rowcount == 0:
+                raise pyodbc.Error(f"Unable to return {copies} copies for book {book_id}")
+        finally:
+            cursor.close()
+
+    @staticmethod
+    def _project_book_updated_sync(
+        connection: pyodbc.Connection,
+        book_id: UUID,
+        title: str,
+        author: str,
+        genre: str,
+        isbn: str,
+        total_copies: int,
+        available_copies: int,
+    ) -> None:
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                """
+                UPDATE BooksView
+                SET Title = ?, Author = ?, Genre = ?, ISBN = ?,
+                    TotalCopies = ?, AvailableCopies = ?
+                WHERE BookId = ?;
+                """,
+                (title, author, genre, isbn, total_copies, available_copies, str(book_id)),
+            )
+            if cursor.rowcount == 0:
+                raise pyodbc.Error(f"Book not found for update: {book_id}")
+        finally:
+            cursor.close()
+
+    @staticmethod
+    def _project_book_deleted_sync(connection: pyodbc.Connection, book_id: UUID) -> None:
+        cursor = connection.cursor()
+        try:
+            cursor.execute("DELETE FROM BooksView WHERE BookId = ?;", (str(book_id),))
+            if cursor.rowcount == 0:
+                raise pyodbc.Error(f"Book not found for delete: {book_id}")
+        finally:
+            cursor.close()

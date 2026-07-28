@@ -5,7 +5,7 @@ from uuid import UUID
 import pyodbc
 
 from backend.db.connection import get_sync_connection
-from backend.schemas.book import BookReadModel, BookSearchFilters
+from backend.schemas.book import BookReadModel, BookSearchFilters, ChartSlice
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +16,9 @@ class BookQueryHandler:
     async def list_books(self, filters: BookSearchFilters | None = None) -> list[BookReadModel]:
         filters = filters or BookSearchFilters()
         return await asyncio.to_thread(_list_books_sync, filters)
+
+    async def get_statistics(self) -> tuple[list[ChartSlice], list[ChartSlice]]:
+        return await asyncio.to_thread(_get_statistics_sync)
 
 
 def _list_books_sync(filters: BookSearchFilters) -> list[BookReadModel]:
@@ -45,6 +48,52 @@ def _list_books_sync(filters: BookSearchFilters) -> list[BookReadModel]:
             cursor.execute(query, params)
             rows = cursor.fetchall()
             return [_row_to_read_model(row) for row in rows]
+        finally:
+            cursor.close()
+    finally:
+        connection.close()
+
+
+def _get_statistics_sync() -> tuple[list[ChartSlice], list[ChartSlice]]:
+    connection = get_sync_connection()
+    try:
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                """
+                SELECT Genre, COUNT(*) AS BookCount
+                FROM BooksView
+                GROUP BY Genre
+                ORDER BY BookCount DESC, Genre ASC;
+                """
+            )
+            genre_rows = cursor.fetchall()
+            genre_distribution = [
+                ChartSlice(label=str(row[0]), value=int(row[1])) for row in genre_rows
+            ]
+
+            cursor.execute(
+                """
+                SELECT
+                    CASE
+                        WHEN AvailableCopies > 0 THEN 'Available'
+                        ELSE 'Unavailable'
+                    END AS AvailabilityStatus,
+                    COUNT(*) AS BookCount
+                FROM BooksView
+                GROUP BY
+                    CASE
+                        WHEN AvailableCopies > 0 THEN 'Available'
+                        ELSE 'Unavailable'
+                    END
+                ORDER BY AvailabilityStatus ASC;
+                """
+            )
+            availability_rows = cursor.fetchall()
+            availability_distribution = [
+                ChartSlice(label=str(row[0]), value=int(row[1])) for row in availability_rows
+            ]
+            return genre_distribution, availability_distribution
         finally:
             cursor.close()
     finally:
