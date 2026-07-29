@@ -23,8 +23,18 @@ def _check_ollama_available() -> bool:
     settings = get_settings()
     try:
         response = requests.get(f"{settings.ollama_base_url.rstrip('/')}/api/tags", timeout=3)
-        return response.status_code == 200
+        if response.status_code != 200:
+            return False
+        body = response.json()
+        models = body.get("models", []) if isinstance(body, dict) else []
+        is_configured_model_available = any(
+            isinstance(model, dict) and model.get("name") == settings.ollama_model
+            for model in models
+        )
+        return is_configured_model_available
     except requests.RequestException:
+        return False
+    except ValueError:
         return False
 
 
