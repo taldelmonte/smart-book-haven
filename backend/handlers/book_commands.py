@@ -8,16 +8,14 @@ import pyodbc
 from backend.db.connection import get_sync_connection
 from backend.db.schema import (
     ensure_books_view_cover_column_exists,
+    ensure_branches_schema_exists,
     ensure_loans_view_exists,
     ensure_users_view_exists,
 )
 from backend.event_store.repository import EventStoreRepository
-from backend.handlers.book_queries import _list_books_sync
-from backend.handlers.user_queries import _get_user_by_id_sync
 from backend.projections.books import BooksProjection
 from backend.projections.loans import LoansProjection
 from backend.schemas.book import (
-    BookSearchFilters,
     BorrowBookRequest,
     CreateBookRequest,
     UpdateBookRequest,
@@ -75,34 +73,30 @@ class BookCommandHandler:
             event_data,
         )
 
-    async def borrow_book(self, book_id: UUID, command: BorrowBookRequest) -> tuple[AppendEventResult, UUID]:
+    async def borrow_book(
+        self,
+        book_id: UUID,
+        command: BorrowBookRequest,
+        branch_id: UUID | None = None,
+    ) -> tuple[AppendEventResult, UUID]:
         ensure_loans_view_exists()
         ensure_users_view_exists()
-        books = _list_books_sync(BookSearchFilters())
-        book = next((item for item in books if item.id == book_id), None)
-        if book is None:
-            raise ValueError("Book not found")
-        if book.available <= 0:
-            raise ValueError("No available copies to borrow")
+        ensure_branches_schema_exists()
 
-        borrower = await asyncio.to_thread(_get_user_by_id_sync, command.user_id)
-        if borrower is None:
-            raise ValueError("Borrower must be a registered user account")
-        if borrower.username != command.username:
-            raise ValueError("Borrower username does not match the registered account")
-        if not _is_valid_registered_username(borrower.username):
-            raise ValueError("Books can only be assigned to registered user accounts")
-        if borrower.role not in {"Reader", "Librarian"}:
-            raise ValueError("Borrower role is not allowed")
+        if branch_id is None:
+            raise ValueError(
+                "Librarian is not assigned to a branch. "
+                "Re-run branch seeding or link the staff account to a branch."
+            )
+        if not _is_valid_registered_username(command.username):
+            raise ValueError("User not found")
 
-        loan_id = uuid4()
         return await asyncio.to_thread(
-            _persist_book_borrowed_sync,
+            _assign_book_sync,
             book_id,
-            loan_id,
-            book.title,
-            borrower.id,
-            borrower.username,
+            command.username.strip(),
+            command.user_id,
+            branch_id,
         )
 
     async def return_book(self, loan_id: UUID) -> AppendEventResult:
@@ -124,6 +118,141 @@ def _is_valid_registered_username(username: str) -> bool:
     if "library" in cleaned:
         return False
     return True
+
+
+def _assign_book_sync(
+    book_id: UUID,
+    username: str,
+    requested_user_id: UUID | None,
+    branch_id: UUID,
+) -> tuple[AppendEventResult, UUID]:
+    """Assign a book using indexed lookups and a single DB connection (no full catalog load)."""
+    connection = get_sync_connection()
+    try:
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                """
+                SELECT Title
+                FROM BooksView
+                WHERE BookId = ?;
+                """,
+                (str(book_id),),
+            )
+            book_row = cursor.fetchone()
+            if book_row is None:
+                raise ValueError("Book not found")
+            book_title = str(book_row[0])
+
+            # Username is UNIQUE in UsersView — seek via unique index.
+            cursor.execute(
+                """
+                SELECT UserId, Username, Role
+                FROM UsersView
+                WHERE Username = ?;
+                """,
+                (username,),
+            )
+            user_row = cursor.fetchone()
+            if user_row is None:
+                raise ValueError("User not found")
+            user_id = UUID(str(user_row[0]))
+            resolved_username = str(user_row[1])
+            role = str(user_row[2])
+            if requested_user_id is not None and user_id != requested_user_id:
+                raise ValueError("Borrower username does not match the registered account")
+            if role != "Reader":
+                raise ValueError("User is not a Reader")
+
+            cursor.execute(
+                """
+                SELECT COUNT(*)
+                FROM LoansView
+                WHERE UserId = ? AND BookId = ? AND IsActive = 1;
+                """,
+                (str(user_id), str(book_id)),
+            )
+            active_row = cursor.fetchone()
+            if active_row and int(active_row[0]) > 0:
+                raise ValueError("User already has an active loan for this book")
+
+            cursor.execute(
+                """
+                SELECT AvailableCopies
+                FROM BranchStockView
+                WHERE BranchId = ? AND BookId = ?;
+                """,
+                (str(branch_id), str(book_id)),
+            )
+            stock_row = cursor.fetchone()
+            if stock_row is None or int(stock_row[0]) <= 0:
+                raise ValueError("No available copies in this branch")
+        finally:
+            cursor.close()
+
+        loan_id = uuid4()
+        version = _get_next_version_sync(connection, book_id)
+        event_data: dict[str, Any] = {
+            "book_id": str(book_id),
+            "loan_id": str(loan_id),
+            "user_id": str(user_id),
+            "username": resolved_username,
+            "branch_id": str(branch_id),
+            "copies": 1,
+        }
+        result = EventStoreRepository._append_event_sync(
+            connection,
+            book_id,
+            AGGREGATE_TYPE_BOOK,
+            EVENT_TYPE_BOOK_BORROWED,
+            event_data,
+            version=version,
+        )
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                """
+                UPDATE BranchStockView
+                SET AvailableCopies = AvailableCopies - 1
+                WHERE BranchId = ? AND BookId = ? AND AvailableCopies > 0;
+                """,
+                (str(branch_id), str(book_id)),
+            )
+            if cursor.rowcount == 0:
+                raise ValueError("No available copies in this branch")
+            cursor.execute(
+                """
+                UPDATE BooksView
+                SET AvailableCopies = CASE
+                    WHEN AvailableCopies >= 1 THEN AvailableCopies - 1
+                    ELSE 0
+                END
+                WHERE BookId = ?;
+                """,
+                (str(book_id),),
+            )
+        finally:
+            cursor.close()
+
+        LoansProjection._project_loan_created_sync(
+            connection,
+            loan_id,
+            book_id,
+            book_title,
+            user_id,
+            resolved_username,
+            branch_id=branch_id,
+        )
+        connection.commit()
+        return result, loan_id
+    except pyodbc.Error:
+        connection.rollback()
+        raise
+    except ValueError:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
 
 
 def _get_next_version_sync(connection: pyodbc.Connection, aggregate_id: UUID) -> int:
@@ -172,49 +301,6 @@ def _persist_book_created_sync(
         connection.close()
 
 
-def _persist_book_borrowed_sync(
-    book_id: UUID,
-    loan_id: UUID,
-    book_title: str,
-    user_id: UUID,
-    username: str,
-) -> tuple[AppendEventResult, UUID]:
-    connection = get_sync_connection()
-    try:
-        version = _get_next_version_sync(connection, book_id)
-        event_data: dict[str, Any] = {
-            "book_id": str(book_id),
-            "loan_id": str(loan_id),
-            "user_id": str(user_id),
-            "username": username,
-            "copies": 1,
-        }
-        result = EventStoreRepository._append_event_sync(
-            connection,
-            book_id,
-            AGGREGATE_TYPE_BOOK,
-            EVENT_TYPE_BOOK_BORROWED,
-            event_data,
-            version=version,
-        )
-        BooksProjection._project_book_borrowed_sync(connection, book_id, 1)
-        LoansProjection._project_loan_created_sync(
-            connection,
-            loan_id,
-            book_id,
-            book_title,
-            user_id,
-            username,
-        )
-        connection.commit()
-        return result, loan_id
-    except pyodbc.Error:
-        connection.rollback()
-        raise
-    finally:
-        connection.close()
-
-
 def _persist_book_returned_sync(loan_id: UUID) -> AppendEventResult:
     connection = get_sync_connection()
     try:
@@ -222,7 +308,7 @@ def _persist_book_returned_sync(loan_id: UUID) -> AppendEventResult:
         try:
             cursor.execute(
                 """
-                SELECT BookId
+                SELECT BookId, BranchId
                 FROM LoansView
                 WHERE LoanId = ? AND IsActive = 1;
                 """,
@@ -232,6 +318,7 @@ def _persist_book_returned_sync(loan_id: UUID) -> AppendEventResult:
             if row is None:
                 raise ValueError("Active loan not found")
             book_id = UUID(str(row[0]))
+            branch_id = UUID(str(row[1])) if row[1] is not None else None
         finally:
             cursor.close()
 
@@ -241,6 +328,8 @@ def _persist_book_returned_sync(loan_id: UUID) -> AppendEventResult:
             "book_id": str(book_id),
             "copies": 1,
         }
+        if branch_id is not None:
+            event_data["branch_id"] = str(branch_id)
         result = EventStoreRepository._append_event_sync(
             connection,
             book_id,
@@ -250,7 +339,35 @@ def _persist_book_returned_sync(loan_id: UUID) -> AppendEventResult:
             version=version,
         )
         LoansProjection._project_loan_returned_sync(connection, loan_id)
-        BooksProjection._project_book_returned_sync(connection, book_id, 1)
+        if branch_id is not None:
+            cursor = connection.cursor()
+            try:
+                cursor.execute(
+                    """
+                    UPDATE BranchStockView
+                    SET AvailableCopies = CASE
+                        WHEN AvailableCopies + 1 > TotalCopies THEN TotalCopies
+                        ELSE AvailableCopies + 1
+                    END
+                    WHERE BranchId = ? AND BookId = ?;
+                    """,
+                    (str(branch_id), str(book_id)),
+                )
+                cursor.execute(
+                    """
+                    UPDATE BooksView
+                    SET AvailableCopies = CASE
+                        WHEN AvailableCopies + 1 > TotalCopies THEN TotalCopies
+                        ELSE AvailableCopies + 1
+                    END
+                    WHERE BookId = ?;
+                    """,
+                    (str(book_id),),
+                )
+            finally:
+                cursor.close()
+        else:
+            BooksProjection._project_book_returned_sync(connection, book_id, 1)
         connection.commit()
         return result
     except pyodbc.Error:

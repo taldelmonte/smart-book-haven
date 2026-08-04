@@ -45,7 +45,11 @@ async def register_user(request: RegisterUserRequest) -> RegisterUserResponse:
             detail="Database operation failed",
         )
 
-    access_token = create_access_token(result.aggregate_id, request.username, role)
+    access_token = create_access_token(
+        result.aggregate_id,
+        request.username,
+        role,
+    )
     return RegisterUserResponse(
         status="success",
         event_id=result.event_id,
@@ -89,10 +93,20 @@ async def login_user(request: LoginRequest) -> TokenResponse:
             detail="Invalid username or password",
         )
 
-    access_token = create_access_token(user.id, user.username, user.role)
+    access_token = create_access_token(
+        user.id,
+        user.username,
+        user.role,
+        branch_id=user.branch_id,
+        branch_name=user.branch_name,
+        branch_code=user.branch_code,
+    )
     return TokenResponse(
         access_token=access_token,
         user_id=user.id,
         username=user.username,
         role=user.role,
+        branch_id=user.branch_id,
+        branch_name=user.branch_name,
+        branch_code=user.branch_code,
     )

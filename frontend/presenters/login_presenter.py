@@ -14,7 +14,7 @@ class LoginPresenter:
         self.register_url = f"{self.base_url}/api/auth/register"
         self.session: UserSession | None = None
 
-    def handle_login(self, username: str, password: str) -> None:
+    def handle_login(self, username: str, password: str, expected_role: str) -> None:
         if not username.strip() or not password:
             self.view.show_error("Username and password are required.")
             return
@@ -24,12 +24,25 @@ class LoginPresenter:
         if response is None:
             return
 
-        if response.status_code == 200:
-            self._complete_login(response.json())
+        if response.status_code != 200:
+            detail = self._extract_error_detail(response)
+            self.view.show_error(f"Login failed ({response.status_code}): {detail}")
             return
 
-        detail = self._extract_error_detail(response)
-        self.view.show_error(f"Login failed ({response.status_code}): {detail}")
+        body = response.json()
+        actual_role = str(body.get("role", ""))
+        if actual_role != expected_role:
+            if expected_role == "Reader":
+                self.view.show_error(
+                    "This account is Library Staff. Please use the Library Staff Portal."
+                )
+            else:
+                self.view.show_error(
+                    "This account is a Reader. Please use the Reader Portal."
+                )
+            return
+
+        self._complete_login(body)
 
     def handle_register(self, username: str, password: str, role: str) -> None:
         if len(username.strip()) < 3:
@@ -49,19 +62,29 @@ class LoginPresenter:
             return
 
         if response.status_code == 201:
-            self.view.show_success("Registration successful! You can now log in.")
+            label = "Reader" if role == "Reader" else "Staff"
+            self.view.show_success(
+                f"Registration successful! Your {label} account is ready. You can now log in."
+            )
             return
 
         detail = self._extract_error_detail(response)
         self.view.show_error(f"Registration failed ({response.status_code}): {detail}")
 
     def _complete_login(self, body: dict[str, Any]) -> None:
+        branch_id = body.get("branch_id")
+        branch_name = body.get("branch_name")
+        branch_code = body.get("branch_code")
         self.session = UserSession(
             access_token=str(body["access_token"]),
             user_id=str(body.get("user_id", body.get("aggregate_id", ""))),
             username=str(body["username"]),
             role=str(body["role"]),
+            branch_id=str(branch_id) if branch_id else None,
+            branch_name=str(branch_name) if branch_name else None,
+            branch_code=str(branch_code) if branch_code else None,
         )
+        self.view.show_success("Successfully logged in!")
         self.view.accept()
 
     def _post(self, url: str, payload: dict[str, Any]) -> requests.Response | None:

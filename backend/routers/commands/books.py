@@ -5,16 +5,14 @@ import pyodbc
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import ValidationError
 
-from backend.auth.dependencies import CurrentUser, get_current_user, require_librarian
+from backend.auth.dependencies import CurrentUser, require_librarian
 from backend.handlers.book_commands import BookCommandHandler
-from backend.handlers.loan_queries import LoanQueryHandler
 from backend.schemas.book import BorrowBookRequest, CommandResponse, CreateBookRequest, UpdateBookRequest
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/commands", tags=["Commands"])
 _handler = BookCommandHandler()
-_loan_query_handler = LoanQueryHandler()
 
 
 def _command_response(result: object, message: str, loan_id: UUID | None = None) -> CommandResponse:
@@ -88,20 +86,15 @@ async def delete_book(
 async def borrow_book(
     book_id: UUID,
     request: BorrowBookRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(require_librarian),
 ) -> CommandResponse:
-    if current_user.role != "Reader":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only Readers can borrow books for themselves",
-        )
-    if request.user_id != current_user.user_id or request.username != current_user.username:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Readers can only borrow books for their own account",
-        )
+    """Library staff assign books to registered readers at the librarian's branch."""
     try:
-        result, loan_id = await _handler.borrow_book(book_id, request)
+        result, loan_id = await _handler.borrow_book(
+            book_id,
+            request,
+            branch_id=current_user.branch_id,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except pyodbc.Error:
@@ -109,7 +102,7 @@ async def borrow_book(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Database operation failed")
     return _command_response(
         result,
-        f"Book borrowed by {request.username}.",
+        f"Book assigned to {request.username}.",
         loan_id=loan_id,
     )
 
@@ -117,19 +110,10 @@ async def borrow_book(
 @router.post("/loans/{loan_id}/return", response_model=CommandResponse)
 async def return_book(
     loan_id: UUID,
-    current_user: CurrentUser = Depends(get_current_user),
+    _current_user: CurrentUser = Depends(require_librarian),
 ) -> CommandResponse:
+    """Only library staff may process returns at the branch."""
     try:
-        if current_user.role == "Reader":
-            loans = await _loan_query_handler.list_loans(
-                active_only=True,
-                user_id=current_user.user_id,
-            )
-            if not any(loan.id == loan_id for loan in loans):
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Readers can only return their own active loans",
-                )
         result = await _handler.return_book(loan_id)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))

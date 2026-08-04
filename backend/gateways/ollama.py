@@ -10,13 +10,21 @@ logger = logging.getLogger(__name__)
 
 
 class OllamaGateway:
-    """Gateway to a local Ollama server for LLM chat completions."""
+    """Gateway to a local Ollama server for LLM chat completions.
+
+    The active model is controlled by Settings.ollama_model (OLLAMA_MODEL in .env).
+    Change the env value and restart the API to switch models (e.g. qwen2.5:7b, llama3.2).
+    """
 
     async def is_available(self) -> bool:
         return await asyncio.to_thread(_check_ollama_available)
 
-    async def chat(self, messages: list[dict[str, str]]) -> str:
-        return await asyncio.to_thread(_chat_sync, messages)
+    async def chat(self, messages: list[dict[str, str]], model: str | None = None) -> str:
+        return await asyncio.to_thread(_chat_sync, messages, model)
+
+    @staticmethod
+    def configured_model() -> str:
+        return get_settings().ollama_model
 
 
 def _check_ollama_available() -> bool:
@@ -38,13 +46,18 @@ def _check_ollama_available() -> bool:
         return False
 
 
-def _chat_sync(messages: list[dict[str, str]]) -> str:
+def _chat_sync(messages: list[dict[str, str]], model: str | None = None) -> str:
     settings = get_settings()
+    selected_model = (model or settings.ollama_model).strip()
+    if not selected_model:
+        raise ValueError("OLLAMA_MODEL is empty. Set a model name in backend/.env")
+
     payload: dict[str, Any] = {
-        "model": settings.ollama_model,
+        "model": selected_model,
         "messages": messages,
         "stream": False,
     }
+    logger.info("Calling Ollama chat with model=%s", selected_model)
     response = requests.post(
         f"{settings.ollama_base_url.rstrip('/')}/api/chat",
         json=payload,

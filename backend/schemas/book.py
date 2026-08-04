@@ -2,6 +2,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from backend.schemas.branch import BranchStockInfo
+
 
 class CreateBookRequest(BaseModel):
     title: str = Field(min_length=1, max_length=255)
@@ -30,6 +32,8 @@ class BookReadModel(BaseModel):
     total_copies: int
     available: int
     cover_image_url: str | None = None
+    branch_stock: list[BranchStockInfo] = Field(default_factory=list)
+    wishlisted: bool = False
 
 
 class BookSearchFilters(BaseModel):
@@ -76,8 +80,8 @@ class UpdateBookRequest(BaseModel):
 
 
 class BorrowBookRequest(BaseModel):
-    user_id: UUID
     username: str = Field(min_length=1, max_length=150)
+    user_id: UUID | None = None
 
 
 class CommandResponse(BaseModel):

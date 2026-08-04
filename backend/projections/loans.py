@@ -1,10 +1,12 @@
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pyodbc
 
 logger = logging.getLogger(__name__)
+
+LOAN_PERIOD_DAYS = 60
 
 
 class LoansProjection:
@@ -18,15 +20,31 @@ class LoansProjection:
         book_title: str,
         user_id: UUID,
         username: str,
+        borrowed_at: datetime | None = None,
+        due_date: datetime | None = None,
+        branch_id: UUID | None = None,
     ) -> None:
+        borrowed = borrowed_at or datetime.now(UTC)
+        due = due_date or (borrowed + timedelta(days=LOAN_PERIOD_DAYS))
         cursor = connection.cursor()
         try:
             cursor.execute(
                 """
-                INSERT INTO LoansView (LoanId, BookId, BookTitle, UserId, Username, BorrowedAt, IsActive)
-                VALUES (?, ?, ?, ?, ?, ?, 1);
+                INSERT INTO LoansView (
+                    LoanId, BookId, BookTitle, UserId, Username, BorrowedAt, DueDate, IsActive, BranchId
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?);
                 """,
-                (str(loan_id), str(book_id), book_title, str(user_id), username, datetime.now(UTC)),
+                (
+                    str(loan_id),
+                    str(book_id),
+                    book_title,
+                    str(user_id),
+                    username,
+                    borrowed,
+                    due,
+                    str(branch_id) if branch_id is not None else None,
+                ),
             )
         finally:
             cursor.close()

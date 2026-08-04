@@ -11,6 +11,9 @@ def create_access_token(
     user_id: UUID,
     username: str,
     role: str,
+    branch_id: UUID | None = None,
+    branch_name: str | None = None,
+    branch_code: str | None = None,
 ) -> str:
     settings = get_settings()
     expire = datetime.now(UTC) + timedelta(minutes=settings.jwt_expire_minutes)
@@ -20,6 +23,12 @@ def create_access_token(
         "role": role,
         "exp": expire,
     }
+    if branch_id is not None:
+        payload["branch_id"] = str(branch_id)
+    if branch_name:
+        payload["branch_name"] = branch_name
+    if branch_code:
+        payload["branch_code"] = branch_code
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 

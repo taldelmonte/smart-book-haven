@@ -16,6 +16,9 @@ class CurrentUser:
     user_id: UUID
     username: str
     role: UserRole
+    branch_id: UUID | None = None
+    branch_name: str | None = None
+    branch_code: str | None = None
 
 
 async def get_current_user(
@@ -31,10 +34,17 @@ async def get_current_user(
         role = str(payload.get("role", ""))
         if role not in {"Reader", "Librarian"}:
             raise ValueError("Invalid role")
+        raw_branch_id = payload.get("branch_id")
+        branch_id = UUID(str(raw_branch_id)) if raw_branch_id else None
+        branch_name = str(payload["branch_name"]) if payload.get("branch_name") else None
+        branch_code = str(payload["branch_code"]) if payload.get("branch_code") else None
         return CurrentUser(
             user_id=UUID(str(payload["sub"])),
             username=str(payload["username"]),
             role=role,  # type: ignore[arg-type]
+            branch_id=branch_id,
+            branch_name=branch_name,
+            branch_code=branch_code,
         )
     except (jwt.PyJWTError, KeyError, TypeError, ValueError):
         raise HTTPException(
@@ -48,5 +58,14 @@ def require_librarian(current_user: CurrentUser = Depends(get_current_user)) -> 
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Librarian permissions required",
+        )
+    return current_user
+
+
+def require_reader(current_user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+    if current_user.role != "Reader":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Reader permissions required",
         )
     return current_user

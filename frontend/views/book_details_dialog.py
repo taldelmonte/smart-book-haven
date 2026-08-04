@@ -49,6 +49,9 @@ class BookDetailsDialog(QDialog):
         form.addRow("ISBN:", self.isbn_label)
         form.addRow("Availability:", self.availability_label)
         form.addRow("Copies:", self.copies_label)
+        self.branches_label = QLabel("-")
+        self.branches_label.setWordWrap(True)
+        form.addRow("Branch stock:", self.branches_label)
         right.addLayout(form)
 
         right.addWidget(QLabel("Description"))
@@ -69,16 +72,58 @@ class BookDetailsDialog(QDialog):
         book: dict[str, object],
         description: str | None = None,
         cover_pixmap: QPixmap | None = None,
+        branch_id: str | None = None,
+        branch_name: str | None = None,
     ) -> None:
         self.title_label.setText(str(book.get("title", "")))
         self.author_label.setText(str(book.get("author", "")))
         self.genre_label.setText(str(book.get("genre", "")))
         self.isbn_label.setText(str(book.get("isbn", "")))
+
         available = int(book.get("available", 0))
         total = int(book.get("total_copies", 0))
-        status = "Available" if available > 0 else "Unavailable"
-        self.availability_label.setText(status)
-        self.copies_label.setText(f"{available} / {total}")
+        branch_stock = book.get("branch_stock")
+        scoped_branch: dict[str, object] | None = None
+        if (branch_id or branch_name) and isinstance(branch_stock, list):
+            for item in branch_stock:
+                if not isinstance(item, dict):
+                    continue
+                item_id = str(item.get("branch_id", ""))
+                item_name = str(item.get("branch_name", ""))
+                if (branch_id and item_id == branch_id) or (
+                    branch_name and item_name == branch_name
+                ):
+                    scoped_branch = item
+                    break
+
+        if scoped_branch is not None:
+            available = int(scoped_branch.get("available_copies", 0) or 0)
+            total = int(scoped_branch.get("total_copies", 0) or 0)
+            label = branch_name or str(scoped_branch.get("branch_name", "Branch"))
+            self.availability_label.setText("Available" if available > 0 else "Unavailable")
+            self.copies_label.setText(f"{available} / {total}")
+            self.branches_label.setText(
+                f"{label}: {available} available / {total} total"
+            )
+        else:
+            status = "Available" if available > 0 else "Unavailable"
+            self.availability_label.setText(status)
+            self.copies_label.setText(f"{available} / {total}")
+            if isinstance(branch_stock, list) and branch_stock:
+                lines = []
+                for item in branch_stock:
+                    if isinstance(item, dict):
+                        lines.append(
+                            f"{item.get('branch_name', '')}: "
+                            f"{item.get('available_copies', 0)} available / "
+                            f"{item.get('total_copies', 0)} total"
+                        )
+                self.branches_label.setText(
+                    "\n".join(lines) if lines else "No branch stock recorded."
+                )
+            else:
+                self.branches_label.setText("No branch stock recorded.")
+
         self.description_input.setPlainText(description or "No description available.")
 
         if cover_pixmap is not None and not cover_pixmap.isNull():

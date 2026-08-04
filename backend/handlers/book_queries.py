@@ -5,8 +5,9 @@ from uuid import UUID
 import pyodbc
 
 from backend.db.connection import get_sync_connection
-from backend.db.schema import ensure_books_view_cover_column_exists
+from backend.db.schema import ensure_books_view_cover_column_exists, ensure_branches_schema_exists
 from backend.schemas.book import BookReadModel, BookSearchFilters, ChartSlice
+from backend.schemas.branch import BranchStockInfo
 
 logger = logging.getLogger(__name__)
 
@@ -40,11 +41,13 @@ def _list_books_page_sync(
     offset: int,
     limit: int,
 ) -> tuple[list[BookReadModel], int]:
+    """Load a catalog page and branch stock in a single SQL round-trip (JOIN)."""
     ensure_books_view_cover_column_exists()
+    ensure_branches_schema_exists()
     connection = get_sync_connection()
     try:
         where_clause = " WHERE 1 = 1"
-        params: list[str] = []
+        params: list[object] = []
         if filters.title:
             where_clause += " AND LOWER(Title) LIKE LOWER(?)"
             params.append(f"%{filters.title}%")
@@ -55,27 +58,94 @@ def _list_books_page_sync(
             where_clause += " AND LOWER(Genre) LIKE LOWER(?)"
             params.append(f"%{filters.genre}%")
 
-        count_query = f"SELECT COUNT(*) FROM BooksView{where_clause};"
-        page_query = f"""
-            SELECT BookId, Title, Author, Genre, ISBN, TotalCopies, AvailableCopies, CoverImageUrl
-            FROM BooksView
-            {where_clause}
-            ORDER BY Title ASC
-            OFFSET ? ROWS FETCH NEXT ? ROWS ONLY;
+        # One query: page books via CTE, then LEFT JOIN stock + branches (no N+1).
+        joined_query = f"""
+            WITH PageBooks AS (
+                SELECT
+                    BookId,
+                    Title,
+                    Author,
+                    Genre,
+                    ISBN,
+                    TotalCopies,
+                    AvailableCopies,
+                    CoverImageUrl,
+                    COUNT(*) OVER() AS TotalCount
+                FROM BooksView
+                {where_clause}
+                ORDER BY Title ASC
+                OFFSET ? ROWS FETCH NEXT ? ROWS ONLY
+            )
+            SELECT
+                p.BookId,
+                p.Title,
+                p.Author,
+                p.Genre,
+                p.ISBN,
+                p.TotalCopies,
+                p.AvailableCopies,
+                p.CoverImageUrl,
+                p.TotalCount,
+                s.BranchId,
+                b.Name,
+                b.Code,
+                s.TotalCopies AS BranchTotalCopies,
+                s.AvailableCopies AS BranchAvailableCopies
+            FROM PageBooks p
+            LEFT JOIN BranchStockView s ON s.BookId = p.BookId
+            LEFT JOIN BranchesView b ON b.BranchId = s.BranchId
+            ORDER BY p.Title ASC, b.Name ASC;
         """
 
         cursor = connection.cursor()
         try:
-            cursor.execute(count_query, params)
-            total_row = cursor.fetchone()
-            total = int(total_row[0]) if total_row else 0
-            cursor.execute(page_query, [*params, offset, limit])
+            cursor.execute(joined_query, [*params, offset, limit])
             rows = cursor.fetchall()
-            return [_row_to_read_model(row) for row in rows], total
         finally:
             cursor.close()
     finally:
         connection.close()
+
+    if not rows:
+        return [], 0
+
+    total = int(rows[0][8])
+    books_by_id: dict[UUID, BookReadModel] = {}
+    stock_by_id: dict[UUID, list[BranchStockInfo]] = {}
+
+    for row in rows:
+        book_id = UUID(str(row[0]))
+        if book_id not in books_by_id:
+            books_by_id[book_id] = BookReadModel(
+                id=book_id,
+                title=str(row[1]),
+                author=str(row[2]),
+                genre=str(row[3]),
+                isbn=str(row[4]),
+                total_copies=int(row[5]),
+                available=int(row[6]),
+                cover_image_url=str(row[7]) if row[7] is not None else None,
+                branch_stock=[],
+            )
+            stock_by_id[book_id] = []
+
+        if row[9] is not None and row[10] is not None:
+            stock_by_id[book_id].append(
+                BranchStockInfo(
+                    branch_id=UUID(str(row[9])),
+                    branch_name=str(row[10]),
+                    branch_code=str(row[11]) if row[11] is not None else "",
+                    total_copies=int(row[12] or 0),
+                    available_copies=int(row[13] or 0),
+                )
+            )
+
+    books = [
+        book.model_copy(update={"branch_stock": stock_by_id.get(book.id, [])})
+        for book in books_by_id.values()
+    ]
+    books.sort(key=lambda item: item.title.lower())
+    return books, total
 
 
 def _get_statistics_sync() -> tuple[list[ChartSlice], list[ChartSlice]]:

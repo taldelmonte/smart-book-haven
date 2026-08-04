@@ -35,6 +35,9 @@ class TokenResponse(BaseModel):
     user_id: UUID
     username: str
     role: UserRole
+    branch_id: UUID | None = None
+    branch_name: str | None = None
+    branch_code: str | None = None
 
 
 class UserCredentials(BaseModel):
@@ -42,12 +45,18 @@ class UserCredentials(BaseModel):
     username: str
     password_hash: str
     role: UserRole
+    branch_id: UUID | None = None
+    branch_name: str | None = None
+    branch_code: str | None = None
 
 
 class UserReadModel(BaseModel):
     id: UUID
     username: str
     role: UserRole
+    branch_id: UUID | None = None
+    branch_name: str | None = None
+    branch_code: str | None = None
 
 
 class UserListResponse(BaseModel):
