@@ -3,6 +3,7 @@ import re
 
 from backend.gateways.ollama import OllamaGateway
 from backend.handlers.book_queries import BookQueryHandler
+from backend.handlers.loan_queries import LoanQueryHandler, LoanStatsSnapshot
 from backend.schemas.ai import ChatMessage, ChatResponse
 from backend.schemas.book import BookReadModel
 
@@ -19,14 +20,16 @@ Smart Book Haven library rules:
 
 
 class RagService:
-    """Retrieval-augmented assistant over the live BooksView catalog."""
+    """Retrieval-augmented assistant over catalog + loan statistics."""
 
     def __init__(
         self,
         book_query_handler: BookQueryHandler | None = None,
+        loan_query_handler: LoanQueryHandler | None = None,
         ollama_gateway: OllamaGateway | None = None,
     ) -> None:
         self._book_query_handler = book_query_handler or BookQueryHandler()
+        self._loan_query_handler = loan_query_handler or LoanQueryHandler()
         self._ollama_gateway = ollama_gateway or OllamaGateway()
 
     async def ask(
@@ -36,7 +39,8 @@ class RagService:
         user_role: str | None = None,
     ) -> ChatResponse:
         books = await self._book_query_handler.list_books()
-        context = _build_catalog_context(books)
+        loan_stats = await self._loan_query_handler.get_borrow_stats_snapshot(top_n=15)
+        context = _build_enriched_context(books, loan_stats)
         system_prompt = _build_system_prompt(context, user_role)
 
         if await self._ollama_gateway.is_available():
@@ -47,13 +51,19 @@ class RagService:
             except Exception:
                 logger.exception("Ollama chat failed; falling back to mock RAG")
 
-        reply = _generate_mock_reply(message, books, user_role)
+        reply = _generate_mock_reply(message, books, loan_stats, user_role)
         return ChatResponse(reply=reply, source="mock", context_books_used=len(books))
+
+
+def _build_enriched_context(books: list[BookReadModel], loan_stats: LoanStatsSnapshot) -> str:
+    catalog = _build_catalog_context(books)
+    loans = _build_loan_stats_context(loan_stats, books)
+    return f"{catalog}\n\n{loans}"
 
 
 def _build_catalog_context(books: list[BookReadModel]) -> str:
     if not books:
-        return "The catalog is currently empty."
+        return "Current catalog snapshot:\nThe catalog is currently empty."
 
     lines = ["Current catalog snapshot:"]
     for book in books[:25]:
@@ -67,12 +77,41 @@ def _build_catalog_context(books: list[BookReadModel]) -> str:
     return "\n".join(lines)
 
 
+def _build_loan_stats_context(
+    loan_stats: LoanStatsSnapshot,
+    books: list[BookReadModel],
+) -> str:
+    lines = [
+        "Loan / borrow statistics snapshot (active + historical):",
+        f"- Total loans recorded: {loan_stats.total_loans}",
+        f"- Active loans: {loan_stats.active_loans}",
+        f"- Returned (historical) loans: {loan_stats.returned_loans}",
+    ]
+
+    if not loan_stats.top_books:
+        lines.append("- No borrow history is recorded yet.")
+        return "\n".join(lines)
+
+    author_by_id = {book.id: book.author for book in books}
+    lines.append("Most borrowed books (by total loan events):")
+    for index, item in enumerate(loan_stats.top_books, start=1):
+        author = author_by_id.get(item.book_id, "unknown author")
+        lines.append(
+            f"{index}. {item.book_title} by {author} | "
+            f"total_borrows={item.total_borrows} | "
+            f"active={item.active_borrows} | returned={item.returned_borrows}"
+        )
+    return "\n".join(lines)
+
+
 def _build_system_prompt(context: str, user_role: str | None) -> str:
     role_line = f"The authenticated user role is: {user_role}." if user_role else ""
     return (
         "You are the Smart Book Haven library assistant. "
-        "Answer questions about library rules, book recommendations, and catalog search "
-        "using only the provided context. Be concise and helpful.\n\n"
+        "Answer questions about library rules, book recommendations, catalog search, "
+        "availability, and borrowing popularity using only the provided context. "
+        "When asked which book is most borrowed / popular, use the loan statistics section. "
+        "Be concise and helpful.\n\n"
         f"{_LIBRARY_RULES}\n\n"
         f"{role_line}\n\n"
         f"{context}"
@@ -87,7 +126,7 @@ def _to_ollama_messages(
     messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
     for item in history[-8:]:
         if item.role in ("user", "assistant"):
-            messages.append({"role": item.role, "content": item.content})
+            messages.append({"role": "user" if item.role == "user" else "assistant", "content": item.content})
     messages.append({"role": "user", "content": message})
     return messages
 
@@ -95,6 +134,7 @@ def _to_ollama_messages(
 def _generate_mock_reply(
     message: str,
     books: list[BookReadModel],
+    loan_stats: LoanStatsSnapshot,
     user_role: str | None,
 ) -> str:
     question = message.strip()
@@ -107,6 +147,21 @@ def _generate_mock_reply(
             else "Sign in as Reader or Librarian to use protected features."
         )
         return f"{_LIBRARY_RULES}\n\n{role_note}\n\n[Mock RAG fallback - Ollama is offline]"
+
+    if _matches_any(
+        lowered,
+        question,
+        (
+            "most borrowed",
+            "most popular",
+            "top borrowed",
+            "borrow count",
+            "הכי מושאל",
+            "הכי פופולר",
+            "השאלות",
+        ),
+    ):
+        return _mock_most_borrowed_reply(loan_stats, books)
 
     if _matches_any(lowered, question, ("recommend", "suggest", "המלצ", "מומלץ")):
         available_books = [book for book in books if book.available > 0]
@@ -149,11 +204,42 @@ def _generate_mock_reply(
         )
 
     return (
-        "I can help with library rules, recommendations, availability, or smart catalog search. "
-        f"The catalog currently contains {len(books)} book(s). "
-        "Try asking which books are available or request a recommendation by genre.\n\n"
+        "I can help with library rules, recommendations, availability, borrow popularity, "
+        "or smart catalog search. "
+        f"The catalog currently contains {len(books)} book(s) and "
+        f"{loan_stats.total_loans} loan record(s). "
+        "Try asking which book is most borrowed, or which titles are available.\n\n"
         "[Mock RAG fallback - Ollama is offline]"
     )
+
+
+def _mock_most_borrowed_reply(
+    loan_stats: LoanStatsSnapshot,
+    books: list[BookReadModel],
+) -> str:
+    if not loan_stats.top_books:
+        return (
+            "There is no borrow history yet, so I cannot determine the most borrowed book.\n\n"
+            "[Mock RAG fallback - Ollama is offline]"
+        )
+
+    author_by_id = {book.id: book.author for book in books}
+    top = loan_stats.top_books[0]
+    author = author_by_id.get(top.book_id, "unknown author")
+    lines = [
+        f"The most borrowed book is '{top.book_title}' by {author} "
+        f"with {top.total_borrows} total loan(s) "
+        f"({top.active_borrows} active, {top.returned_borrows} returned).",
+        "",
+        "Top borrowed titles:",
+    ]
+    for index, item in enumerate(loan_stats.top_books[:5], start=1):
+        item_author = author_by_id.get(item.book_id, "unknown author")
+        lines.append(
+            f"{index}. {item.book_title} by {item_author} — {item.total_borrows} borrows"
+        )
+    lines.append("\n[Mock RAG fallback - Ollama is offline]")
+    return "\n".join(lines)
 
 
 def _search_books(question: str, books: list[BookReadModel]) -> list[BookReadModel]:

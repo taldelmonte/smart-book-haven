@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -13,6 +14,23 @@ from backend.schemas.loan import LoanReadModel
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
+class BookBorrowStats:
+    book_id: UUID
+    book_title: str
+    total_borrows: int
+    active_borrows: int
+    returned_borrows: int
+
+
+@dataclass(frozen=True)
+class LoanStatsSnapshot:
+    total_loans: int
+    active_loans: int
+    returned_loans: int
+    top_books: list[BookBorrowStats]
+
+
 class LoanQueryHandler:
     """Handles read-side loan queries against the LoansView projection."""
 
@@ -23,6 +41,11 @@ class LoanQueryHandler:
     ) -> list[LoanReadModel]:
         ensure_loans_view_exists()
         return await asyncio.to_thread(_list_loans_sync, active_only, user_id)
+
+    async def get_borrow_stats_snapshot(self, top_n: int = 15) -> LoanStatsSnapshot:
+        """Aggregated borrow counts for RAG context (no full loan row materialization)."""
+        ensure_loans_view_exists()
+        return await asyncio.to_thread(_borrow_stats_snapshot_sync, top_n)
 
 
 def _list_loans_sync(active_only: bool, user_id: UUID | None = None) -> list[LoanReadModel]:
@@ -47,6 +70,61 @@ def _list_loans_sync(active_only: bool, user_id: UUID | None = None) -> list[Loa
             cursor.execute(query, params)
             rows = cursor.fetchall()
             return [_row_to_loan(row) for row in rows]
+        finally:
+            cursor.close()
+    finally:
+        connection.close()
+
+
+def _borrow_stats_snapshot_sync(top_n: int = 15) -> LoanStatsSnapshot:
+    connection = get_sync_connection()
+    try:
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                """
+                SELECT
+                    COUNT(*) AS TotalLoans,
+                    SUM(CASE WHEN IsActive = 1 THEN 1 ELSE 0 END) AS ActiveLoans,
+                    SUM(CASE WHEN IsActive = 0 THEN 1 ELSE 0 END) AS ReturnedLoans
+                FROM LoansView;
+                """
+            )
+            totals = cursor.fetchone()
+            total_loans = int(totals[0] or 0) if totals else 0
+            active_loans = int(totals[1] or 0) if totals else 0
+            returned_loans = int(totals[2] or 0) if totals else 0
+
+            limit = max(1, min(int(top_n), 50))
+            cursor.execute(
+                f"""
+                SELECT TOP ({limit})
+                    BookId,
+                    BookTitle,
+                    COUNT(*) AS TotalBorrows,
+                    SUM(CASE WHEN IsActive = 1 THEN 1 ELSE 0 END) AS ActiveBorrows,
+                    SUM(CASE WHEN IsActive = 0 THEN 1 ELSE 0 END) AS ReturnedBorrows
+                FROM LoansView
+                GROUP BY BookId, BookTitle
+                ORDER BY TotalBorrows DESC, BookTitle ASC;
+                """
+            )
+            top_books = [
+                BookBorrowStats(
+                    book_id=UUID(str(row[0])),
+                    book_title=str(row[1]),
+                    total_borrows=int(row[2] or 0),
+                    active_borrows=int(row[3] or 0),
+                    returned_borrows=int(row[4] or 0),
+                )
+                for row in cursor.fetchall()
+            ]
+            return LoanStatsSnapshot(
+                total_loans=total_loans,
+                active_loans=active_loans,
+                returned_loans=returned_loans,
+                top_books=top_books,
+            )
         finally:
             cursor.close()
     finally:
